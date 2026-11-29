@@ -70,6 +70,18 @@ jobs:
       - name: Run all tests
         run: cargo test --all --locked
 
+  deny:
+    name: cargo deny (advisories, licences, bans, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Pinned to a full commit SHA (v2.1.1, as in AlarmAnt's CI).
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check advisories licenses bans sources
+
   # Advisory portfolio check (CodeRipper). Not a required check; its findings are tracked in ROADMAP.md,
   # no rule is silenced. Public repository, so no runs-on override.
   portfolio:

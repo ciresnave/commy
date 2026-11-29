@@ -1,0 +1,41 @@
+# cargo-deny configuration (same shape as the portfolio's other Rust repositories).
+# Read the job log: an advisory acknowledgement is the PM's call at gate, never a silent config edit.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# Both entries EXPIRE 2026-12-17 (CireSnave's standing OK of 2026-11-18, EXPECTATIONS 6.15b; PM ruling d8 2026-11-29): re-check then
+# (PM board item 12-08), do not extend without a new decision. Exit: ROADMAP row R34. Remove each entry when its crate is out of Cargo.lock.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no safe upgrade; maintenance advisory, not a vulnerability; direct dependency; expires 2026-12-17; exit = ROADMAP row R34" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz 0.10.4 unmaintained; maintenance advisory, not a vulnerability; arrives via role-system and tokio-cron-scheduler; expires 2026-12-17; exit = ROADMAP row R34" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+# MPL-2.0 (file-level copyleft, unmodified use) for this one crate only: option-ext, read from `cargo deny check licenses` 2026-11-29.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
