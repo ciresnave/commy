@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.30.2 (CI only: a cargo-deny job; no code change; not breaking; allocated by pm-assist 2026-11-29)
+- `.github/workflows/ci-release.yml` gains the cargo-deny job and `deny.toml` is added (ROADMAP R34): two dated advisory ignores, RUSTSEC-2026-0543 (chrono unmaintained) and RUSTSEC-2026-0555 (chrono-tz 0.10.4 unmaintained), both expiring 2026-12-17 (CireSnave's standing OK of 2026-11-18, PM ruling d8 2026-11-29; re-check then, do not extend without a new decision), and an MPL-2.0 licence exception for the `option-ext` crate only. Without the ignores the advisories check fails on chrono and chrono-tz (the lane's control). Relayed by pm-ants for commy.
+
 ## 0.30.1 (CI only: Release workflow portfolio pin moved to coderipper 467fd259, 0.48.1; no code change; not breaking; allocated by pm-assist 2026-11-26)
 - `.github/workflows/ci-release.yml` calls `ciresnave/coderipper/.github/workflows/portfolio.yml` at `467fd259d6d062cba4c5683d310f1a6f2b66e763` (commy#92).
 
