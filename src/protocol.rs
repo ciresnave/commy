@@ -214,3 +214,16 @@ mod tests {
         assert_eq!(session.state, ClientState::Active);
     }
 }
+
+#[cfg(test)]
+mod timestamp_compat_tests {
+    /// A timestamp string written with jiff 0.2 still reads, and is written back unchanged.
+    #[test]
+    fn reads_a_string_written_by_jiff_0_2() {
+        let old = "2026-12-04T15:06:01.92797Z";
+        let ts: jiff::Timestamp = old.parse().unwrap();
+        assert_eq!(ts.to_string(), old);
+        assert_eq!(serde_json::to_string(&ts).unwrap(), format!("\"{old}\""));
+        assert_eq!(ts.as_nanosecond(), 1_796_396_761_927_970_000);
+    }
+}

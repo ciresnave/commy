@@ -669,7 +669,7 @@ dependencies = [
  "futures",
  "governor",
  "hkdf",
- "jiff 0.2.46",
+ "jiff 1.1.0",
  "memmap2",
  "persistant",
  "rcgen",
