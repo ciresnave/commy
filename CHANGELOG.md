@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.31.0 (**Breaking**: public time types; allocated by pm-assist 2026-12-04)
+- commy no longer uses `chrono` itself; it uses `jiff` (ROADMAP R34). **Breaking (library callers):** the public timestamp fields in `protocol` (`last_activity`, `last_heartbeat_ack`) and, under the `clustering` feature, in `clustering` are now `jiff::Timestamp`. Timestamp strings commy writes now end in `Z` instead of `+00:00`; both forms are read.
+- `chrono` is still in `Cargo.lock` through dependencies, so the RUSTSEC-2026-0543 ignore is renewed once, to 2027-01-16 (remaining paths in ROADMAP R34).
+
 ## 0.30.2 (CI only: a cargo-deny job; no code change; not breaking; allocated by pm-assist 2026-11-29)
 - `.github/workflows/ci-release.yml` gains the cargo-deny job and `deny.toml` is added (ROADMAP R34): two dated advisory ignores, RUSTSEC-2026-0543 (chrono unmaintained) and RUSTSEC-2026-0555 (chrono-tz 0.10.4 unmaintained), both expiring 2026-12-17 (CireSnave's standing OK of 2026-11-18, PM ruling d8 2026-11-29; re-check then, do not extend without a new decision), and an MPL-2.0 licence exception for the `option-ext` crate only. Without the ignores the advisories check fails on chrono and chrono-tz (the lane's control). Relayed by pm-ants for commy.
 

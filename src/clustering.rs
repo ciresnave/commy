@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 /// The two messages the experimental cluster code exchanges between nodes. They moved here unchanged
 /// from the removed MessagePack `WssMessage` (R12); nothing on the server's wire uses them.
@@ -47,7 +47,7 @@ pub struct ClusterNode {
     /// Node status
     pub status: NodeStatus,
     /// Last heartbeat from this node
-    pub last_heartbeat: Option<DateTime<Utc>>,
+    pub last_heartbeat: Option<Timestamp>,
     /// Services this node hosts
     pub services: Vec<String>,
 }
@@ -75,7 +75,7 @@ pub struct ServiceReplica {
     /// Node hosting this replica
     pub node_id: String,
     /// Last sync timestamp
-    pub last_synced: DateTime<Utc>,
+    pub last_synced: Timestamp,
     /// Version/generation number
     pub version: u64,
 }
@@ -92,7 +92,7 @@ pub struct SyncToken {
     /// Permissions (serialized)
     pub permissions: String,
     /// Expiration time
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Node that issued this token
     pub issued_by: String,
 }
@@ -123,7 +123,7 @@ impl ClusterManager {
             name: node_name,
             address,
             status: NodeStatus::Healthy,
-            last_heartbeat: Some(Utc::now()),
+            last_heartbeat: Some(Timestamp::now()),
             services: Vec::new(),
         };
 
@@ -150,7 +150,7 @@ impl ClusterManager {
             name,
             address,
             status: NodeStatus::Joining,
-            last_heartbeat: Some(Utc::now()),
+            last_heartbeat: Some(Timestamp::now()),
             services: Vec::new(),
         };
 
@@ -165,7 +165,7 @@ impl ClusterManager {
         let mut nodes = self.nodes.write().await;
         if let Some(node) = nodes.get_mut(node_id) {
             node.status = status;
-            node.last_heartbeat = Some(Utc::now());
+            node.last_heartbeat = Some(Timestamp::now());
             Ok(())
         } else {
             Err(crate::auth::AuthError::InternalError(format!(
@@ -186,7 +186,7 @@ impl ClusterManager {
             tenant_id,
             service_name,
             node_id,
-            last_synced: Utc::now(),
+            last_synced: Timestamp::now(),
             version: 1,
         };
 
@@ -261,7 +261,7 @@ impl ClusterManager {
     pub fn create_cluster_ping(&self) -> ClusterMessage {
         ClusterMessage::ClusterPing {
             node_id: self.local_node_id.clone(),
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: Timestamp::now().to_string(),
         }
     }
 
@@ -272,14 +272,14 @@ impl ClusterManager {
             token: token.token.clone(),
             tenant_id: token.tenant_id.clone(),
             permissions: token.permissions.clone(),
-            expires_at: token.expires_at.to_rfc3339(),
+            expires_at: token.expires_at.to_string(),
         }
     }
 
     /// Cleanup expired tokens
     pub async fn cleanup_expired_tokens(&self) {
         let mut tokens = self.tokens.write().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
         tokens.retain(|_, token| token.expires_at > now);
     }
 
@@ -392,7 +392,7 @@ mod tests {
             client_id: "client1".to_string(),
             tenant_id: "tenant1".to_string(),
             permissions: "read,write".to_string(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             issued_by: "node1".to_string(),
         };
 
@@ -541,7 +541,7 @@ mod tests {
             client_id: "clnt".to_string(),
             tenant_id: "tnt".to_string(),
             permissions: "read".to_string(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             issued_by: "node1".to_string(),
         };
 
@@ -569,7 +569,7 @@ mod tests {
             client_id: "c1".to_string(),
             tenant_id: "t1".to_string(),
             permissions: "read".to_string(),
-            expires_at: Utc::now() - chrono::Duration::hours(1), // already expired
+            expires_at: Timestamp::now() - SignedDuration::from_hours(1), // already expired
             issued_by: "node1".to_string(),
         };
 
@@ -578,7 +578,7 @@ mod tests {
             client_id: "c2".to_string(),
             tenant_id: "t1".to_string(),
             permissions: "read".to_string(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             issued_by: "node1".to_string(),
         };
 
