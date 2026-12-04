@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (**Breaking**: public time types; number allocated at gate)
+## 0.31.0 (**Breaking**: public time types; allocated by pm-assist 2026-12-04)
 - commy no longer uses `chrono` itself; it uses `jiff` (ROADMAP R34). **Breaking (library callers):** the public timestamp fields in `protocol` (`last_activity`, `last_heartbeat_ack`) and, under the `clustering` feature, in `clustering` are now `jiff::Timestamp`. Timestamp strings commy writes now end in `Z` instead of `+00:00`; both forms are read.
 - `chrono` is still in `Cargo.lock` through dependencies, so the RUSTSEC-2026-0543 ignore is renewed once, to 2027-01-16 (remaining paths in ROADMAP R34).
 
