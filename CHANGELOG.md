@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.1 (dependency update; not breaking; allocated by pm-assist 2026-12-04)
 - `role-system` 1.3.0 -> 2.0.0 (commy uses none of its changed time types; no source change). `auth-framework` still brings in `role-system` 1.3.0 and `tokio-cron-scheduler`, so the `chrono-tz` ignore (RUSTSEC-2026-0555) stays.
 
 ## 0.31.0 (**Breaking**: public time types; allocated by pm-assist 2026-12-04)
