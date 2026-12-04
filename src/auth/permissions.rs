@@ -223,7 +223,7 @@ impl ClientTenantPermissions {
             client_id,
             tenant_id,
             permissions,
-            granted_at: chrono::Utc::now().to_rfc3339(),
+            granted_at: jiff::Timestamp::now().to_string(),
             expires_at: None,
         }
     }
@@ -231,8 +231,8 @@ impl ClientTenantPermissions {
     /// Check if permissions have expired
     pub fn is_expired(&self) -> bool {
         if let Some(expires) = &self.expires_at {
-            if let Ok(expiry) = chrono::DateTime::parse_from_rfc3339(expires) {
-                return chrono::Utc::now() > expiry.with_timezone(&chrono::Utc);
+            if let Ok(expiry) = expires.parse::<jiff::Timestamp>() {
+                return jiff::Timestamp::now() > expiry;
             }
         }
         false

@@ -42,9 +42,9 @@ pub struct ClientSession {
     /// Current state
     pub state: ClientState,
     /// Last message timestamp
-    pub last_activity: chrono::DateTime<chrono::Utc>,
+    pub last_activity: jiff::Timestamp,
     /// Last heartbeat response timestamp
-    pub last_heartbeat_ack: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_heartbeat_ack: Option<jiff::Timestamp>,
     /// Outbound message queue size (for stall detection)
     pub outbound_queue_size: usize,
     /// Subscribed services
@@ -91,7 +91,7 @@ impl ClientSession {
             token: None,
             permissions: None,
             state: ClientState::Unauthenticated,
-            last_activity: chrono::Utc::now(),
+            last_activity: jiff::Timestamp::now(),
             last_heartbeat_ack: None,
             outbound_queue_size: 0,
             subscriptions: std::collections::HashSet::new(),
@@ -118,7 +118,7 @@ impl ClientSession {
         self.client_id = Some(client_id);
         self.tenant_id = Some(tenant_id);
         self.state = ClientState::Active;
-        self.last_activity = chrono::Utc::now();
+        self.last_activity = jiff::Timestamp::now();
     }
 
     /// Check if this session is healthy (not stalled)
@@ -126,7 +126,7 @@ impl ClientSession {
         // Dead if queue hasn't drained in threshold time
         if self.outbound_queue_size > 0 {
             if let Some(last_ack) = self.last_heartbeat_ack {
-                let elapsed = (chrono::Utc::now() - last_ack).num_seconds() as u64;
+                let elapsed = jiff::Timestamp::now().duration_since(last_ack).as_secs() as u64;
                 return elapsed < queue_stall_threshold_secs;
             }
             // Queue growing but no heartbeat response yet
@@ -175,7 +175,7 @@ mod tests {
         let mut session = ClientSession::new();
         session.outbound_queue_size = 10;
         // Recent ack (now) — well within the 30-second threshold
-        session.last_heartbeat_ack = Some(chrono::Utc::now());
+        session.last_heartbeat_ack = Some(jiff::Timestamp::now());
         assert!(
             session.is_healthy(30),
             "is_healthy must return true when queue > 0 and heartbeat ack is recent"
@@ -187,7 +187,7 @@ mod tests {
         let mut session = ClientSession::new();
         session.outbound_queue_size = 5;
         // Stale ack: 60 seconds ago, threshold 30 s → stale
-        session.last_heartbeat_ack = Some(chrono::Utc::now() - chrono::Duration::seconds(60));
+        session.last_heartbeat_ack = Some(jiff::Timestamp::now() - jiff::SignedDuration::from_secs(60));
         assert!(
             !session.is_healthy(30),
             "is_healthy must return false when queue > 0 and heartbeat ack is stale"
@@ -198,7 +198,7 @@ mod tests {
     fn test_authenticate_updates_last_activity() {
         let mut session = ClientSession::new();
         // Rewind last_activity to a known past moment
-        let before = chrono::Utc::now() - chrono::Duration::seconds(5);
+        let before = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(5);
         session.last_activity = before;
 
         session.authenticate("cli_42".to_string(), "tenant_x".to_string());

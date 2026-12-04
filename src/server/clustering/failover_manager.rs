@@ -8,8 +8,7 @@ use crate::server::clustering::{
     session_persistence::{SessionData, SessionStore},
 };
 use crate::server::session_manager::SessionManager;
-use chrono::TimeZone;
-use chrono::Utc;
+use jiff::Timestamp;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -151,10 +150,8 @@ impl FailoverManager {
                     cs.client_id = Some(sess.client_id.clone());
                     cs.tenant_id = Some(sess.tenant.clone());
                     cs.state = crate::protocol::ClientState::Active;
-                    cs.last_activity = Utc
-                        .timestamp_millis_opt(sess.last_activity as i64)
-                        .single()
-                        .unwrap_or_else(|| Utc::now());
+                    cs.last_activity = Timestamp::from_millisecond(sess.last_activity as i64)
+                        .unwrap_or_else(|_| Timestamp::now());
                     cs.last_heartbeat_ack = None;
                     cs.outbound_queue_size = 0;
                     cs.subscriptions = sess.services.into_iter().collect::<HashSet<String>>();

@@ -173,7 +173,7 @@ pub async fn handle_connection(
                                 }
 
                                 // Update session state
-                                session.last_activity = chrono::Utc::now();
+                                session.last_activity = jiff::Timestamp::now();
                                 sessions
                                     .write()
                                     .await
@@ -201,7 +201,7 @@ pub async fn handle_connection(
                     }
                     Message::Pong(_) => {
                         // Update activity on pong
-                        session.last_activity = chrono::Utc::now();
+                        session.last_activity = jiff::Timestamp::now();
                         sessions
                             .write()
                             .await
@@ -2482,11 +2482,11 @@ async fn handle_sdk_message_inner(
 
         "Heartbeat" => {
             // Heartbeat is just a keep-alive, respond with acknowledgment
-            session.last_heartbeat_ack = Some(chrono::Utc::now());
+            session.last_heartbeat_ack = Some(jiff::Timestamp::now());
             Some(serde_json::json!({
                 "type": "Heartbeat",
                 "data": {
-                    "timestamp": chrono::Utc::now().to_rfc3339()
+                    "timestamp": jiff::Timestamp::now().to_string()
                 }
             }))
         }
