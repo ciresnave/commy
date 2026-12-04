@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Breaking (library callers):** `auth-framework` `=0.6.0-rc202` -> `=0.6.0-rc341`; commy re-exports it, so its breaking changes (see its CHANGELOG, rc203 to rc341) reach you. No commy source change. Opening a SQLite database written under rc202 was not tested.
+
 ## 0.31.1 (dependency update; not breaking; allocated by pm-assist 2026-12-04)
 - `role-system` 1.3.0 -> 2.0.0 (commy uses none of its changed time types; no source change). `auth-framework` still brings in `role-system` 1.3.0 and `tokio-cron-scheduler`, so the `chrono-tz` ignore (RUSTSEC-2026-0555) stays.
 

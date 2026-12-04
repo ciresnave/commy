@@ -19,7 +19,7 @@
 
 [dependencies]
     # Exact pin: Cargo orders pre-release rcN as text, so rc97 > rc126 and a bare lower bound would admit yanked builds.
-    auth-framework    = { version = "=0.6.0-rc202", features = ["sqlite-storage"] }
+    auth-framework    = { version = "=0.6.0-rc341", features = ["sqlite-storage"] }
     jiff              = { version = "0.2", default-features = false, features = ["std", "serde"] }
 commy-wire = "0.6.0"
     futures           = "0.3"
