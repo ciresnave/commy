@@ -151,24 +151,37 @@ impl FrameworkVerifier {
         if !path.is_file() {
             return None;
         }
+        // The client is told only "rejected"; the cause goes to the server's log. The tenant id is
+        // safe to print: it parsed above.
+        let framework = match self.open(tenant_id, &path).await {
+            Ok(framework) => Arc::new(framework),
+            Err(cause) => {
+                eprintln!("[Commy] cannot open the authentication database of tenant {tenant_id}: {cause}");
+                return None;
+            }
+        };
+        map.insert(tenant_id.to_string(), Arc::clone(&framework));
+        Some(framework)
+    }
+
+    /// Open the existing database at `path`. The error names the step that failed.
+    async fn open(&self, tenant_id: &str, path: &Path) -> Result<AuthFramework, String> {
         let options = sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(&path)
+            .filename(path)
             .create_if_missing(false);
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(4)
             .connect_with(options)
             .await
-            .ok()?;
+            .map_err(|e| format!("connect: {e}"))?;
         let storage = SqliteStorage::new(pool);
-        storage.migrate().await.ok()?;
+        storage.migrate().await.map_err(|e| format!("migrate: {e}"))?;
         let mut framework = AuthFramework::new_with_storage(
             AuthConfig::new().secret(self.tenant_secret(tenant_id)),
             Arc::new(storage),
         );
-        framework.initialize().await.ok()?;
-        let framework = Arc::new(framework);
-        map.insert(tenant_id.to_string(), Arc::clone(&framework));
-        Some(framework)
+        framework.initialize().await.map_err(|e| format!("initialize: {e}"))?;
+        Ok(framework)
     }
 }
 
@@ -564,6 +577,22 @@ mod tests {
         let created: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert!(created.is_empty(), "a login attempt created {created:?}");
         assert!(!dir.path().parent().unwrap().join("escape.sqlite").exists());
+    }
+
+    #[tokio::test]
+    async fn a_database_that_cannot_be_opened_says_why_and_the_client_is_only_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap();
+        let path = v.database_path("acme");
+        std::fs::write(&path, b"this is not a database, and is long enough to be read as a header").unwrap();
+        let cause = v.open("acme", &path).await.err().expect("a garbage file must not open");
+        assert!(
+            ["connect: ", "migrate: ", "initialize: "].iter().any(|s| cause.starts_with(s)),
+            "{cause}"
+        );
+        assert!(!cause.contains(MASTER) && !cause.contains(&v.tenant_secret("acme")), "{cause}");
+        println!("{cause}");
+        assert_eq!(check(&v, "acme", key("ak_whatever")).await.err(), Some(VerifyError::Rejected));
     }
 
     /// The whole path a deployment uses: a tenant database provisioned with `auth-framework`'s library
