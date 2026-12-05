@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.32.0 (**Breaking**: jiff 1.x types, auth-framework rc341; allocated by pm-assist 2026-12-05)
 - **Breaking (library callers):** `jiff` 0.2 -> 1.x. The public timestamp fields in `protocol` (`last_activity`, `last_heartbeat_ack`) and, under `clustering`, in `clustering` are now `jiff` 1.x types: depend on `jiff` 1.x to name or build them. Timestamp strings are unchanged.
 - **Breaking (library callers):** `auth-framework` `=0.6.0-rc202` -> `=0.6.0-rc341`; commy re-exports it, so its breaking changes (see its CHANGELOG, rc203 to rc341) reach you. No commy source change. A SQLite database written under rc202 (one admin user) was checked by hand under rc341: its API key, password and JWT still authenticate.
 
