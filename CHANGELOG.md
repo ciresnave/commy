@@ -2,7 +2,7 @@
 
 ## Unreleased
 - **Breaking (library callers):** `jiff` 0.2 -> 1.x. The public timestamp fields in `protocol` (`last_activity`, `last_heartbeat_ack`) and, under `clustering`, in `clustering` are now `jiff` 1.x types: depend on `jiff` 1.x to name or build them. Timestamp strings are unchanged.
-- **Breaking (library callers):** `auth-framework` `=0.6.0-rc202` -> `=0.6.0-rc341`; commy re-exports it, so its breaking changes (see its CHANGELOG, rc203 to rc341) reach you. No commy source change. Opening a SQLite database written under rc202 was not tested.
+- **Breaking (library callers):** `auth-framework` `=0.6.0-rc202` -> `=0.6.0-rc341`; commy re-exports it, so its breaking changes (see its CHANGELOG, rc203 to rc341) reach you. No commy source change. A SQLite database written under rc202 (one admin user) was checked by hand under rc341: its API key, password and JWT still authenticate.
 
 ## 0.31.1 (dependency update; not breaking; allocated by pm-assist 2026-12-04)
 - `role-system` 1.3.0 -> 2.0.0 (commy uses none of its changed time types; no source change). `auth-framework` still brings in `role-system` 1.3.0 and `tokio-cron-scheduler`, so the `chrono-tz` ignore (RUSTSEC-2026-0555) stays.
