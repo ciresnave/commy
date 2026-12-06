@@ -238,26 +238,26 @@ impl Settings {
         Ok(s)
     }
 
-    /// Check the settings in the process environment (the `COMMY_` variables the schema declares) layered
-    /// over this file, with the schema's types, ranges and choices: `COMMY_LISTEN_PORT=abc` is an error
-    /// naming the setting, not a silent default. Start-up calls it; the reload task does not, since the
-    /// environment cannot change under a running server. Secrets are not in the schema and not read here.
-    pub fn check_environment(&self) -> Result<(), ConfigError> {
+    /// The settings as they apply: the schema's defaults, this file, and over both the `COMMY_` variables
+    /// the schema declares, checked with the schema's types, ranges and choices: `COMMY_LISTEN_PORT=abc`
+    /// is an error naming the setting, not a silent default. Start-up reads its values from this; the
+    /// reload task does not, since the environment cannot change under a running server. Secrets are not
+    /// in the schema and not read here.
+    pub fn resolve(&self) -> Result<configurant::Config, ConfigError> {
         let declared: std::collections::BTreeMap<String, String> = schema()
             .values()
             .iter()
             .filter_map(|v| v.env.as_deref())
             .filter_map(|name| std::env::var(name).ok().map(|val| (name.to_string(), val)))
             .collect();
-        self.check_environment_with(declared)
+        self.resolve_with(declared)
     }
 
-    fn check_environment_with(&self, env: std::collections::BTreeMap<String, String>) -> Result<(), ConfigError> {
+    fn resolve_with(&self, env: std::collections::BTreeMap<String, String>) -> Result<configurant::Config, ConfigError> {
         configurant::Loader::new(schema())
             .file("commy.toml", &self.text)
             .env(env)
             .build()
-            .map(|_| ())
             .map_err(|e| ConfigError::Invalid(e.to_string()))
     }
 
@@ -387,14 +387,14 @@ mod tests {
         let s = Settings::parse("listen_port = 9000
 ").unwrap();
         let env = |k: &str, v: &str| BTreeMap::from([(k.to_string(), v.to_string())]);
-        assert!(s.check_environment_with(env("COMMY_LISTEN_PORT", "8081")).is_ok(), "control: a valid value");
+        assert!(s.resolve_with(env("COMMY_LISTEN_PORT", "8081")).is_ok(), "control: a valid value");
         for (k, v) in [("COMMY_LISTEN_PORT", "abc"), ("COMMY_LISTEN_PORT", "0"), ("COMMY_TLS_CLIENT_AUTH", "sometimes")] {
-            match s.check_environment_with(env(k, v)) {
+            match s.resolve_with(env(k, v)) {
                 Err(ConfigError::Invalid(m)) => assert!(m.to_ascii_lowercase().contains(&k[6..].to_ascii_lowercase()), "{k}: {m}"),
                 other => panic!("{k}={v}: {other:?}"),
             }
         }
-        assert!(Settings::empty().check_environment_with(BTreeMap::new()).is_ok(), "no file, no environment");
+        assert!(Settings::empty().resolve_with(BTreeMap::new()).is_ok(), "no file, no environment");
     }
 
     #[test]
