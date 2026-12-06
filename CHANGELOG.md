@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.0 (**Breaking**: persistant 0.21.0; allocated by pm-assist 2026-12-06)
 - The server now logs why a tenant's authentication database failed to open (connect, migrate or initialize). The client is still told only "rejected".
 - **Breaking (library callers):** `persistant` 0.18.30 -> 0.21.0. `Persistence::open_with` and `open_with_audit` take `persistant::Config`, so depend on `persistant` 0.21 to build one. No commy source change. commy enables no `persistant` feature and uses no SQL backend, so the 0.19.0 TLS default and the 0.20.0 `chrono` removal do not reach it.
 
