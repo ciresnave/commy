@@ -2,6 +2,7 @@
 
 ## Unreleased
 - The server now logs why a tenant's authentication database failed to open (connect, migrate or initialize). The client is still told only "rejected".
+- **Breaking (library callers):** `persistant` 0.18.30 -> 0.21.0. `Persistence::open_with` and `open_with_audit` take `persistant::Config`, so depend on `persistant` 0.21 to build one. No commy source change. commy enables no `persistant` feature and uses no SQL backend, so the 0.19.0 TLS default and the 0.20.0 `chrono` removal do not reach it.
 
 ## 0.32.0 (**Breaking**: jiff 1.x types, auth-framework rc341; allocated by pm-assist 2026-12-05)
 - **Breaking (library callers):** `jiff` 0.2 -> 1.x. The public timestamp fields in `protocol` (`last_activity`, `last_heartbeat_ack`) and, under `clustering`, in `clustering` are now `jiff` 1.x types: depend on `jiff` 1.x to name or build them. Timestamp strings are unchanged.

@@ -2637,9 +2637,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "persistant"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6af6499d02dbc7857781f6c3014658fe37688048ba5f24e1c140bbe7b6d031d7"
+checksum = "d4b2693b427bc59a87adb98f072998e22cb4f60b43c60f76f10ce5558797c9fd"
 dependencies = [
  "futures-util",
  "opendal",
