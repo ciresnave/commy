@@ -16,56 +16,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
-    // The environment over the file, checked against the schema: a bad COMMY_* value stops start-up.
-    if let Err(e) = settings.check_environment() {
-        eprintln!("[Commy] cannot start: {e}");
-        std::process::exit(1);
-    }
+    // Defaults, file and environment, checked against the schema: a bad COMMY_* value stops start-up.
+    let config = match settings.resolve() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[Commy] cannot start: {e}");
+            std::process::exit(1);
+        }
+    };
+    // Strings, enums and paths as text; None when no layer sets the key.
+    let text = |key: &str| {
+        config
+            .get::<String>(key)
+            .or_else(|_| config.get::<std::path::PathBuf>(key).map(|p| p.to_string_lossy().into_owned()))
+            .ok()
+    };
+    // For a key the schema gives a default, so it is always set.
+    let set = |key: &str| text(key).expect("the schema gives this key a default");
     match settings.source() {
         Some(p) => println!("[Commy] Configuration file: {}", p.display()),
         None => println!("[Commy] No configuration file (COMMY_CONFIG or ./commy.toml): environment and defaults"),
     }
-    let server_id = settings.get("COMMY_SERVER_ID").unwrap_or_else(|| "node-1".to_string());
-
-    let listen_addr = settings.get("COMMY_LISTEN_ADDR").unwrap_or_else(|| "0.0.0.0".to_string());
-
-    let listen_port: u16 = match settings.get("COMMY_LISTEN_PORT") {
-        None => 8443,
-        Some(v) => v.trim().parse().unwrap_or_else(|_| {
-            eprintln!("[Commy] cannot start: listen_port / COMMY_LISTEN_PORT is not a port number");
-            std::process::exit(1);
-        }),
-    };
-
-    let cluster_enabled = settings
-        .get("COMMY_CLUSTER_ENABLED")
-        .unwrap_or_else(|| "false".to_string())
-        .to_lowercase()
-        == "true";
+    let server_id = set("server_id");
+    let listen_addr = set("listen_addr");
+    let listen_port = u16::try_from(config.get::<i64>("listen_port").expect("the schema gives a default"))
+        .expect("the schema limits the port to 1..=65535");
+    let cluster_enabled = config.get::<bool>("cluster_enabled").expect("the schema gives a default");
 
     // TLS configuration - these can point to self-signed certs for development
-    let cert_path = settings.get("COMMY_TLS_CERT_PATH");
-    let key_path = settings.get("COMMY_TLS_KEY_PATH");
+    let cert_path = text("tls_cert_path");
+    let key_path = text("tls_key_path");
 
     let use_tls = cert_path.is_some() && key_path.is_some();
 
     // Client certificates and the accepted credential methods (R25). A bad value stops the start.
-    let client_ca_path = settings.get("COMMY_TLS_CLIENT_CA_PATH");
-    let client_crl_path = settings.get("COMMY_TLS_CLIENT_CRL_PATH");
-    let client_auth = match settings.get("COMMY_TLS_CLIENT_AUTH") {
-        Some(v) => commy::config::parse_client_auth(&v).unwrap_or_else(|e| {
-            eprintln!("[Commy] cannot start: {e}");
-            std::process::exit(1);
-        }),
-        None => None,
-    };
-    let auth_methods = match settings.get("COMMY_AUTH_METHODS") {
-        Some(v) => commy::config::parse_auth_methods(&v).unwrap_or_else(|e| {
-            eprintln!("[Commy] cannot start: {e}");
-            std::process::exit(1);
-        }),
-        None => commy::config::DEFAULT_AUTH_METHODS.iter().map(|m| m.to_string()).collect(),
-    };
+    let client_ca_path = text("tls_client_ca_path");
+    let client_crl_path = text("tls_client_crl_path");
+    let client_auth = commy::config::parse_client_auth(&set("tls_client_auth")).unwrap_or_else(|e| {
+        eprintln!("[Commy] cannot start: {e}");
+        std::process::exit(1);
+    });
+    let auth_methods = commy::config::parse_auth_methods(&set("auth_methods")).unwrap_or_else(|e| {
+        eprintln!("[Commy] cannot start: {e}");
+        std::process::exit(1);
+    });
     if auth_methods.iter().any(|m| m == "mtls") && client_auth.is_none() {
         eprintln!("[Commy] cannot start: auth_methods names mtls but tls_client_auth is off");
         std::process::exit(1);
@@ -96,7 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     server_value.configure(&settings);
     // Durable state: the service registry and the grants. COMMY_STATE_DIR names the directory
     // (default ./commy_state); "off" keeps everything in memory, lost at exit.
-    match settings.get("COMMY_STATE_DIR").as_deref() {
+    match text("state_dir").as_deref() {
         Some("off") => println!("[Commy] COMMY_STATE_DIR=off: services and grants are NOT persisted"),
         other => {
             let dir = std::path::PathBuf::from(other.unwrap_or("commy_state"));
@@ -123,7 +117,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("[Commy] COMMY_ALLOW_DEV_AUTH=1: development authentication ACCEPTS ANY CREDENTIALS");
     } else {
         let auth_dir = std::path::PathBuf::from(
-            settings.get("COMMY_AUTH_DIR").unwrap_or_else(|| "commy_state/auth".to_string()),
+            text("auth_dir").unwrap_or_else(|| "commy_state/auth".to_string()),
         );
         match commy::server::framework_verifier::FrameworkVerifier::from_env(&auth_dir) {
             Ok(v) => {
