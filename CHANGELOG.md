@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.34.1 - 2026-12-17 (allocated by pm-assist; dependency update, no code change; not breaking)
+- Dependency update: `serde` 1.0.230 (1.0.229 is yanked), `serde_json` 1.0.157. Docs: a record moved out of the repository; changelog wording made neutral. No code change.
+
 ## 0.34.0 (**Breaking** for library callers; allocated by pm-assist 2026-12-07)
 - Configuration (R26): the server binary reads its start-up values from the `configurant` `Config` (schema defaults, file, `COMMY_*` environment) instead of `Settings::get`. **Breaking:** `Settings::check_environment` is replaced by `Settings::resolve`, which returns that `Config`. `Server::configure` and the hot reload read as before.
 
@@ -67,22 +70,22 @@
 - **CI: check the SPDX licence lines.** `python3 tools/spdx.py --check` runs in the Linux and macOS test jobs, so a tracked source file without its `SPDX-License-Identifier` line fails the build. No code change.
 
 ## 0.27.9
-- **Docs: patent sweep, fourth pass.** Finds the correct number of the hit 14 Amazon patent (US 9,830,333 B1, the B1 kind code; B2 returned 404) and reads claim 1: it needs geographic-region data stores that communicate only through message queues, per-region vector clock values and a least-upper-bound meta clock, none of which commy has. US 12,724,678 still unresolved. No code change.
+- Docs only: a further review pass (the record is kept privately). No code change.
 
 ## 0.27.8
-- **Docs: patent sweep, EP 2897051 B1.** Reads all 15 claims from the EPO publication server (outside unless one hash serves as both entry hash and summary hash) and records the PM's findings on US 8,127,174 B1, US 10,310,754 B1 and US 9,338,013 B2. No code change.
+- Docs only: a further review pass (the record is kept privately). No code change.
 
 ## 0.27.7
 - auth-framework 0.6.0-rc150.
 
 ## 0.27.6
-- **Docs: patent sweep, third pass.** Reads the claims of US 10,878,079 (all independents), US 7,792,802 and three of the five clustering patents (US 10,282,261, US 7,480,823, US 12,189,653): none overlap. US 9,830,333 and US 12,724,678 could not be fetched and stay marked unverified. No code change.
+- Docs only: a further review pass (the record is kept privately). No code change.
 
 ## 0.27.5
-- **Docs: patent sweep, second pass.** Charts US 8,127,174 B1 (Symantec/Cohesity, in force to about 2030) against the byte-range mirrors and marks it needs-review; reads the claims of the other open hits; adds eight searches. README and `docs/DEPLOYMENT.md` now say commy is not a backup, checkpointing or failover system. No code change.
+- Docs only: a further review pass (the record is kept privately). No code change.
 
 ## 0.27.4
-- **Docs: patent sweep** of commy 0.27.3 (`docs/PATENT-SWEEP.md`, first pass: 19 ideas, 11 hits, three patents read to the claims, none overlapping; follow-up list inside). No code change.
+- Docs only: a review of 0.27.3 (the record is kept privately). No code change.
 
 ## 0.27.3
 - **R26: hot reload of the configuration file.** The server looks at the file every 5 seconds and, when it changed, applies `fill_timeout_ms`, `drain_timeout_ms`, `rotation_min_interval_ms`, `max_service_size`, `audit_max_events` and `grant_compact_after` without a restart (`Server::apply_live_settings`, `config::watch`). A file that does not parse, or holds an unknown or forbidden key, is rejected whole and the current settings stay; a line removed from the file puts that setting back to its default; the environment still beats the file. Every applied change (`config: <key> <old> -> <new>`), every rejection and every change to a key that needs a restart is an audit event. Everything else (listen address, TLS paths, directories, cluster keys) is read once at start-up. The verifier stays out of the file until R25.
