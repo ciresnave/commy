@@ -13,7 +13,9 @@
 use crate::auth::PermissionSet;
 use crate::server::verify::{CredentialVerifier, Verified, VerifyError, VerifyFuture, VerifyRequest};
 use auth_framework::config::AuthConfig;
+use auth_framework::storage::persistant::PersistantStorage;
 use auth_framework::storage::sqlite::SqliteStorage;
+use auth_framework::storage::AuthStorage;
 use auth_framework::AuthFramework;
 use commy_wire::Credentials;
 use hkdf::Hkdf;
@@ -88,9 +90,60 @@ pub fn scopes_for_roles(roles: &[String]) -> Vec<String> {
     scopes
 }
 
+/// Which `auth-framework` storage format a tenant database file holds (`auth_storage`).
+///
+/// **The two formats are not interchangeable.** A file written by one is refused by the other (never
+/// converted, never opened and mixed): move a tenant between them with `auth-framework`'s
+/// `persistant_migrate::migrate_sqlite_to_storage`, then change the setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AuthStorageKind {
+    /// `auth-framework`'s own `SqliteStorage` (the default, and what Commy has always read).
+    #[default]
+    Sqlite,
+    /// `PersistantStorage` over a PersistAnt SQLite file.
+    PersistantSqlite,
+}
+
+impl AuthStorageKind {
+    /// Parse the `auth_storage` setting: `sqlite` or `persistant-sqlite`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text.trim() {
+            "sqlite" | "" => Ok(Self::Sqlite),
+            "persistant-sqlite" => Ok(Self::PersistantSqlite),
+            other => Err(format!("auth_storage: `{other}` is not sqlite or persistant-sqlite")),
+        }
+    }
+}
+
+/// What a tenant database file holds, read from its table names.
+#[derive(Debug, PartialEq, Eq)]
+enum FileFormat {
+    /// No tables yet.
+    Empty,
+    /// `SqliteStorage` tables (`auth_tokens`, `sessions`, `kv_store`).
+    AuthFramework,
+    /// The PersistAnt key-value table (`persistant_kv`).
+    Persistant,
+}
+
+async fn file_format(pool: &sqlx::SqlitePool) -> Result<FileFormat, String> {
+    let names: Vec<(String,)> = sqlx::query_as("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("connect: read tables: {e}"))?;
+    let has = |n: &str| names.iter().any(|(t,)| t == n);
+    Ok(match (has("persistant_kv"), has("auth_tokens") || has("kv_store")) {
+        (true, false) => FileFormat::Persistant,
+        (false, true) => FileFormat::AuthFramework,
+        (false, false) => FileFormat::Empty,
+        (true, true) => return Err("the file holds both a PersistAnt store and an auth-framework SQLite store".to_string()),
+    })
+}
+
 /// Verifies API keys and JWTs with one `auth-framework` per tenant.
 pub struct FrameworkVerifier {
     dir: PathBuf,
+    storage: AuthStorageKind,
     master: String,
     frameworks: Mutex<HashMap<String, Arc<AuthFramework>>>,
 }
@@ -104,6 +157,7 @@ impl FrameworkVerifier {
         crate::private_dir::create_secret(dir).map_err(|e| SetupError::Io(e.to_string()))?;
         Ok(FrameworkVerifier {
             dir: dir.to_path_buf(),
+            storage: AuthStorageKind::default(),
             master: master_secret.to_string(),
             frameworks: Mutex::new(HashMap::new()),
         })
@@ -116,6 +170,12 @@ impl FrameworkVerifier {
             Ok(s) if !s.is_empty() => Self::new(dir, &s),
             _ => Err(SetupError::MasterSecretMissing),
         }
+    }
+
+    /// Read the tenant databases in this storage format (`auth_storage`; the default is `Sqlite`).
+    pub fn with_storage(mut self, storage: AuthStorageKind) -> Self {
+        self.storage = storage;
+        self
     }
 
     /// The database file of a tenant.
@@ -174,11 +234,35 @@ impl FrameworkVerifier {
             .connect_with(options)
             .await
             .map_err(|e| format!("connect: {e}"))?;
-        let storage = SqliteStorage::new(pool);
-        storage.migrate().await.map_err(|e| format!("migrate: {e}"))?;
+        let found = file_format(&pool).await?;
+        let storage: Arc<dyn AuthStorage> = match (self.storage, found) {
+            (AuthStorageKind::Sqlite, FileFormat::Persistant) => {
+                return Err(format!(
+                    "{tenant_id}: this file is a PersistAnt store but auth_storage is sqlite; set auth_storage = persistant-sqlite (a file is never converted on open)"
+                ));
+            }
+            (AuthStorageKind::PersistantSqlite, FileFormat::AuthFramework) => {
+                return Err(format!(
+                    "{tenant_id}: this file is an auth-framework SQLite store but auth_storage is persistant-sqlite; the formats are not interchangeable: move the tenant with auth-framework's persistant_migrate::migrate_sqlite_to_storage first (a file is never converted on open)"
+                ));
+            }
+            (AuthStorageKind::Sqlite, _) => {
+                let storage = SqliteStorage::new(pool);
+                storage.migrate().await.map_err(|e| format!("migrate: {e}"))?;
+                Arc::new(storage)
+            }
+            (AuthStorageKind::PersistantSqlite, _) => {
+                pool.close().await;
+                Arc::new(
+                    PersistantStorage::open_sqlite(path)
+                        .await
+                        .map_err(|e| format!("open persistant store: {e}"))?,
+                )
+            }
+        };
         let mut framework = AuthFramework::new_with_storage(
             AuthConfig::new().secret(self.tenant_secret(tenant_id)),
-            Arc::new(storage),
+            storage,
         );
         framework.initialize().await.map_err(|e| format!("initialize: {e}"))?;
         Ok(framework)
@@ -647,5 +731,115 @@ mod tests {
         let wrong_master =
             FrameworkVerifier::new(dir.path(), "a-different-master-secret-of-enough-length").unwrap();
         assert_eq!(check(&wrong_master, "acme", jwt(&t)).await.err(), Some(VerifyError::Rejected));
+    }
+
+    // ---- auth_storage (R21): which format a tenant database file is read as -----------------
+
+    /// Provision `acme` as an auth-framework SQLite file, as an operator would. Returns (user id, api key).
+    async fn provision_sqlite(v: &FrameworkVerifier) -> (String, String) {
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(v.database_path("acme"))
+            .create_if_missing(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+        let storage = SqliteStorage::new(pool);
+        storage.migrate().await.unwrap();
+        let mut f = AuthFramework::new_with_storage(AuthConfig::new().secret(v.tenant_secret("acme")), Arc::new(storage));
+        f.initialize().await.unwrap();
+        user_with_key(&f, "carol", "user", None).await
+    }
+
+    /// Provision `acme` as a PersistAnt store (`PersistantStorage::open_sqlite`).
+    async fn provision_persistant(v: &FrameworkVerifier) -> (String, String) {
+        let storage = PersistantStorage::open_sqlite(v.database_path("acme")).await.unwrap();
+        let mut f = AuthFramework::new_with_storage(AuthConfig::new().secret(v.tenant_secret("acme")), Arc::new(storage));
+        f.initialize().await.unwrap();
+        user_with_key(&f, "carol", "user", None).await
+    }
+
+    async fn table_names(path: &Path) -> Vec<String> {
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(path).create_if_missing(false);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+        let rows: Vec<(String,)> = sqlx::query_as("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        rows.into_iter().map(|(n,)| n).collect()
+    }
+
+    #[test]
+    fn auth_storage_defaults_to_the_sqlite_format_existing_deployments_use() {
+        assert_eq!(AuthStorageKind::default(), AuthStorageKind::Sqlite);
+        assert_eq!(AuthStorageKind::parse("sqlite").unwrap(), AuthStorageKind::Sqlite);
+        assert_eq!(AuthStorageKind::parse("persistant-sqlite").unwrap(), AuthStorageKind::PersistantSqlite);
+        assert!(AuthStorageKind::parse("memory").is_err(), "memory would be an empty store nobody can log in to");
+        assert!(AuthStorageKind::parse("postgres").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(FrameworkVerifier::new(dir.path(), MASTER).unwrap().storage, AuthStorageKind::Sqlite);
+    }
+
+    #[tokio::test]
+    async fn with_no_setting_an_existing_sqlite_tenant_file_works_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap();
+        let (id, k) = provision_sqlite(&v).await;
+        let fresh = FrameworkVerifier::new(dir.path(), MASTER).unwrap(); // no with_storage call
+        assert_eq!(check(&fresh, "acme", key(&k)).await.unwrap().client_id, id);
+    }
+
+    #[tokio::test]
+    async fn persistant_sqlite_opens_a_persistant_tenant_file_and_its_keys_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap();
+        let (id, k) = provision_persistant(&v).await;
+        let fresh = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_storage(AuthStorageKind::PersistantSqlite);
+        assert_eq!(check(&fresh, "acme", key(&k)).await.unwrap().client_id, id);
+        assert_eq!(check(&fresh, "acme", key("ak_wrong")).await.err(), Some(VerifyError::Rejected));
+    }
+
+    #[tokio::test]
+    async fn persistant_sqlite_refuses_an_auth_framework_file_naming_the_migration_and_leaves_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap();
+        let (_id, k) = provision_sqlite(&v).await;
+        let before = table_names(&v.database_path("acme")).await;
+        let p = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_storage(AuthStorageKind::PersistantSqlite);
+        let cause = p.open("acme", &p.database_path("acme")).await.err().expect("must refuse");
+        assert!(cause.contains("persistant_migrate::migrate_sqlite_to_storage"), "{cause}");
+        assert!(!cause.contains(MASTER) && !cause.contains(&p.tenant_secret("acme")), "{cause}");
+        // fail closed: the correct key is rejected, not let through, and no PersistAnt table was added
+        assert_eq!(check(&p, "acme", key(&k)).await.err(), Some(VerifyError::Rejected));
+        assert_eq!(table_names(&v.database_path("acme")).await, before);
+    }
+
+    #[tokio::test]
+    async fn sqlite_refuses_a_persistant_file_and_leaves_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap();
+        let (_id, k) = provision_persistant(&v).await;
+        let before = table_names(&v.database_path("acme")).await;
+        let s = FrameworkVerifier::new(dir.path(), MASTER).unwrap(); // default: sqlite
+        let cause = s.open("acme", &s.database_path("acme")).await.err().expect("must refuse");
+        assert!(cause.contains("persistant-sqlite"), "{cause}");
+        assert_eq!(check(&s, "acme", key(&k)).await.err(), Some(VerifyError::Rejected));
+        assert_eq!(table_names(&v.database_path("acme")).await, before);
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_store_rejects_under_either_format() {
+        for kind in [AuthStorageKind::Sqlite, AuthStorageKind::PersistantSqlite] {
+            let dir = tempfile::tempdir().unwrap();
+            let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_storage(kind);
+            std::fs::write(v.database_path("acme"), b"this is not a database, and is long enough to be read as a header").unwrap();
+            assert!(v.open("acme", &v.database_path("acme")).await.is_err(), "{kind:?}");
+            assert_eq!(check(&v, "acme", key("ak_whatever")).await.err(), Some(VerifyError::Rejected), "{kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tenant_with_no_store_file_is_rejected_under_persistant_sqlite_and_no_file_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_storage(AuthStorageKind::PersistantSqlite);
+        assert_eq!(check(&v, "acme", key("ak_whatever")).await.err(), Some(VerifyError::Rejected));
+        assert!(!v.database_path("acme").exists(), "a login attempt must never create a store");
     }
 }

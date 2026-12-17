@@ -109,6 +109,15 @@ env = "COMMY_AUTH_DIR"
 restart = true
 
 [[value]]
+key = "auth_storage"
+type = "enum"
+default = "sqlite"
+choices = ["sqlite", "persistant-sqlite"]
+description = "format of the per-tenant authentication stores: sqlite (auth-framework's own, today's) or persistant-sqlite (a PersistAnt store); the formats are not interchangeable, see docs/AUTHENTICATION.md"
+env = "COMMY_AUTH_STORAGE"
+restart = true
+
+[[value]]
 key = "max_service_size"
 type = "int"
 default = 10485760
