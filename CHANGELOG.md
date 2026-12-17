@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.2 - 2026-12-17 (allocated by pm-assist; CI only, not breaking)
+
+- CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
+
 ## 0.34.1 - 2026-12-17 (allocated by pm-assist; dependency update, no code change; not breaking)
 - Dependency update: `serde` 1.0.230 (1.0.229 is yanked), `serde_json` 1.0.157. Docs: a record moved out of the repository; changelog wording made neutral. No code change.
 
