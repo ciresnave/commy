@@ -842,4 +842,42 @@ mod tests {
         assert_eq!(check(&v, "acme", key("ak_whatever")).await.err(), Some(VerifyError::Rejected));
         assert!(!v.database_path("acme").exists(), "a login attempt must never create a store");
     }
+
+    /// The fail-closed case: the store opened and worked, then it fails (here: every table is dropped
+    /// by another connection). A login must be REJECTED, never passed on what the framework held.
+    #[tokio::test]
+    async fn a_store_that_fails_after_it_opened_refuses_logins_under_either_format() {
+        for kind in [AuthStorageKind::Sqlite, AuthStorageKind::PersistantSqlite] {
+            let dir = tempfile::tempdir().unwrap();
+            let setup = FrameworkVerifier::new(dir.path(), MASTER).unwrap();
+            let (id, k) = match kind {
+                AuthStorageKind::Sqlite => provision_sqlite(&setup).await,
+                AuthStorageKind::PersistantSqlite => provision_persistant(&setup).await,
+            };
+            let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_storage(kind);
+            assert_eq!(check(&v, "acme", key(&k)).await.unwrap().client_id, id, "{kind:?}: works first");
+            // the store fails: another connection drops every table
+            let options = sqlx::sqlite::SqliteConnectOptions::new().filename(v.database_path("acme")).create_if_missing(false);
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+            for drop in [
+                "DROP TABLE IF EXISTS kv_store",
+                "DROP TABLE IF EXISTS auth_tokens",
+                "DROP TABLE IF EXISTS sessions",
+                "DROP TABLE IF EXISTS persistant_kv",
+                "DROP TABLE IF EXISTS persistant_kv_batch",
+            ] {
+                sqlx::query(drop).execute(&pool).await.unwrap();
+            }
+            pool.close().await;
+            // the drops applied (a mutation that never applied would look like a login that was refused)
+            let left: Vec<String> =
+                table_names(&v.database_path("acme")).await.into_iter().filter(|n| !n.starts_with("sqlite_")).collect();
+            assert!(left.is_empty(), "{kind:?}: tables left after the drops: {left:?}");
+            assert_eq!(
+                check(&v, "acme", key(&k)).await.err(),
+                Some(VerifyError::Rejected),
+                "{kind:?}: a login passed while the store was failing"
+            );
+        }
+    }
 }
