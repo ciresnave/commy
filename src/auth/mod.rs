@@ -94,10 +94,17 @@ mod tests {
         auth.register_method("jwt", AuthMethodEnum::Jwt(jwt_method));
         auth.initialize().await.unwrap();
 
+        // A token is accepted only for a subject that has an account record
+        // (auth-framework rc347), so register one first.
+        let user_id = auth
+            .register_user("test_user", "test_user@example.com", "S3cur3-P@ssw0rd!x")
+            .await
+            .unwrap();
+
         // Create token
         let token = auth
             .create_auth_token(
-                "test_user",
+                &user_id,
                 vec!["read".to_string(), "write".to_string()],
                 "jwt",
                 None,
