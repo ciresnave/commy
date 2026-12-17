@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.1 (allocated by pm-assist 2026-12-17; CI only)
+
+- CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
+
 ## 0.34.0 (**Breaking** for library callers; allocated by pm-assist 2026-12-07)
 - Configuration (R26): the server binary reads its start-up values from the `configurant` `Config` (schema defaults, file, `COMMY_*` environment) instead of `Settings::get`. **Breaking:** `Settings::check_environment` is replaced by `Settings::resolve`, which returns that `Config`. `Server::configure` and the hot reload read as before.
 
