@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (number to be allocated by pm-assist)
+## 0.34.1 - 2026-12-17 (allocated by pm-assist; dependency update, no code change; not breaking)
 - Dependency update: `serde` 1.0.230 (1.0.229 is yanked), `serde_json` 1.0.157. Docs: a record moved out of the repository; changelog wording made neutral. No code change.
 
 ## 0.34.0 (**Breaking** for library callers; allocated by pm-assist 2026-12-07)
