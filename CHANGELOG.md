@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (**Breaking** for deployments; the number is allocated at gate time)
+- **Breaking for deployments: a JWT or API key is accepted only for a subject that has an account record in its tenant's database.** This comes with `auth-framework` 0.6.0-rc368 (the rule arrived in its rc347; GHSA-742x-c9cx-9g4v). Before, a correctly signed JWT for a subject with no record was accepted. Now Commy answers it as rejected, like any other bad credential. Commy does not turn on `auth-framework`'s `federated_subjects` option, so there is no setting to bring the old behaviour back. If your tokens name subjects that were never registered in the tenant's database, create an account for each (with `auth-framework`'s own tooling) before upgrading, or those clients are refused. Checked by `a_jwt_for_a_subject_with_no_account_record_is_refused` (a signed JWT for an unregistered subject is rejected, one for a registered subject is accepted). Not run against the old `auth-framework`; the old behaviour is as its changelog states.
+- Dependencies: `persistant` 0.21.0 to 0.30.2 (Commy uses only `persistant::Config`, `Faults` and `Persistence`, default features: nothing to change for library callers), `configurant` 0.14.1, `tokio-tungstenite` 0.30, `auth-framework` 0.6.0-rc368 (`role-system` 1.3.0 and `tokio-cron-scheduler` leave the lock). `chrono` stays in the tree through `auth-framework` until its rc371 is published (R34).
+- CI: the portfolio job is repinned to CodeRipper 0.52.4. Docs: R8 decision note (`docs/R8-DECISION-NOTE.md`); ROADMAP blockers for R14, R21, R28 and R34 updated.
+
 ## 0.34.2 - 2026-12-17 (allocated by pm-assist; CI only, not breaking)
 
 - CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).

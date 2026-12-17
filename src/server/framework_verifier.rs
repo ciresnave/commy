@@ -485,6 +485,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_jwt_for_a_subject_with_no_account_record_is_refused() {
+        // auth-framework rc347: a credential is accepted only for a subject that has an account
+        // record. A correctly signed JWT for a subject nobody registered must not get in; the
+        // same signing for a registered subject must (the test above).
+        let (v, _d) = verifier(&["acme"]).await;
+        let f = v.framework("acme").await.unwrap();
+        let (id, _k) = user_with_key(&f, "erin", "user", None).await;
+        let sign = |sub: String| {
+            f.token_manager()
+                .create_jwt_token(sub, vec!["read".into()], Some(Duration::from_secs(60)))
+                .unwrap()
+        };
+        let ghost = sign("never-registered-subject".to_string());
+        assert_eq!(check(&v, "acme", jwt(&ghost)).await.err(), Some(VerifyError::Rejected));
+        let real = sign(id.clone());
+        assert_eq!(check(&v, "acme", jwt(&real)).await.unwrap().client_id, id);
+    }
+
+    #[tokio::test]
     async fn a_jwt_for_tenant_a_is_rejected_for_tenant_b() {
         let (v, _d) = verifier(&["acme", "globex"]).await;
         let fa = v.framework("acme").await.unwrap();
