@@ -5590,6 +5590,23 @@ mod persistence_tests {
         (Arc::new(RwLock::new(s)), report)
     }
 
+    /// A restart after a revocation: the old server's rotation task (waiting out its drain) still holds
+    /// the old server, and with it the state directory's lock, until it ends. Wait for that, on the
+    /// runtime so the task can finish.
+    async fn restarted_server_on(dir: &std::path::Path) -> (Arc<RwLock<Server>>, StateReport) {
+        for _ in 0..1500 {
+            let mut s = Server::with_dev_auth(true);
+            match s.enable_persistence(dir) {
+                Ok(report) => return (Arc::new(RwLock::new(s)), report),
+                Err(e) if e.0.contains("in use by another Commy server") => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        panic!("the old server never released {}", dir.display());
+    }
+
     async fn create(server: &Arc<RwLock<Server>>, admin: &mut ClientSession, t: &str, name: &str) -> String {
         let r = call(server, admin, json!({"type":"CreateService","data":{"tenant_id":t,"service_name":name,"size":4096}})).await;
         assert_eq!(r["type"], "Service", "{r}");
@@ -5654,7 +5671,7 @@ mod persistence_tests {
             assert_eq!(r["type"], "GrantAck", "{r}");
             id
         };
-        let (server, _) = server_on(state.path());
+        let (server, _) = restarted_server_on(state.path()).await;
         let mut bob = login(&server, &t, "bob", Some(json!([]))).await;
         assert_eq!(call(&server, &mut bob, get_path(&id)).await["data"]["code"], "PERMISSION_DENIED", "revoked access must not come back");
         cleanup(&t);

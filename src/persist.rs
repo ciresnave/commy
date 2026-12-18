@@ -308,6 +308,22 @@ impl StateKv {
         Ok(StateKv { backend: Backend::Registry(h) })
     }
 
+    /// As [`StateKv::open_durable`] on a directory that must already exist: it creates nothing, so a
+    /// read-only look at a target leaves it as it was.
+    fn open_durable_existing(root: &Path) -> Result<Self, PersistError> {
+        if !root.is_dir() {
+            return Err(err(format!("{} is not a directory", root.display())));
+        }
+        let h = registry::open_named_with(
+            "fs-durable",
+            &Endpoint::Path(root.to_path_buf()),
+            &registry_needs(Durability::Machine),
+            &OpenOptions::new().with_owner_only(),
+        )
+        .map_err(err)?;
+        Ok(StateKv { backend: Backend::Registry(h) })
+    }
+
     /// The registry's `memory` provider (tests run the same logic over it).
     #[cfg(test)]
     fn open_registry_memory() -> Result<Self, PersistError> {
@@ -370,6 +386,9 @@ impl StateKv {
 /// The state store.
 pub struct Persistence {
     store: StateKv,
+    /// Held for the life of the value when the state lives in a directory: a second server (or a
+    /// `migrate-state` run) on the same directory finds it taken. `None` for in-memory stores.
+    _lock: Option<DirLock>,
     /// The audit log has a store of its own (its own directory on disk), so it can be kept,
     /// rotated, shipped or made append-only separately from the state, and so a failure of one
     /// does not take the other down.
@@ -406,10 +425,11 @@ impl Persistence {
     pub fn open_storage(dir: &Path, storage: StateStorage) -> Result<Self, PersistError> {
         crate::private_dir::create_secret(dir).map_err(err)?;
         check_layout(dir, storage)?;
+        let lock = DirLock::take(dir)?;
         if storage == StateStorage::FsDurable {
             let state = StateKv::open_durable(&dir.join(DURABLE_STATE))?;
             let audit = StateKv::open_durable(&dir.join(DURABLE_AUDIT))?;
-            return Self::from_stores(state, audit);
+            return Self::from_stores(state, audit, Some(lock));
         }
         let fs = |name: &str| -> Result<Config, PersistError> {
             let root: PathBuf = dir.join(name);
@@ -421,7 +441,10 @@ impl Persistence {
                 atomic_write_dir: Some(scratch),
             })
         };
-        Self::open_with_audit(fs("data")?, fs("audit")?)
+        let (state, audit) = (fs("data")?, fs("audit")?);
+        let mut p = Self::open_with_audit(state, audit)?;
+        p._lock = Some(lock);
+        Ok(p)
     }
 
     /// Open on any PersistAnt backend, the same kind for the state and (separately) the audit log
@@ -432,12 +455,13 @@ impl Persistence {
 
     /// Open with different backends for the state and the audit log.
     pub fn open_with_audit(state: Config, audit: Config) -> Result<Self, PersistError> {
-        Self::from_stores(StateKv::open(state)?, StateKv::open(audit)?)
+        Self::from_stores(StateKv::open(state)?, StateKv::open(audit)?, None)
     }
 
-    fn from_stores(store: StateKv, audit_store: StateKv) -> Result<Self, PersistError> {
+    fn from_stores(store: StateKv, audit_store: StateKv, lock: Option<DirLock>) -> Result<Self, PersistError> {
         let this = Persistence {
             store,
+            _lock: lock,
             audit_store,
             next_seq: Mutex::new(0),
             pending_ops: std::sync::atomic::AtomicU64::new(0),
@@ -783,6 +807,422 @@ fn audit_seq_of(key: &str) -> u64 {
 
 fn seq_of(key: &str) -> u64 {
     key.trim_start_matches("grants/").parse().unwrap_or(0)
+}
+
+// ---- the state directory lock ------------------------------------------------------------------
+
+/// The file in a state directory that a running server holds (exclusively) for its whole life. A
+/// second server on the same directory is refused, and `migrate-state` refuses a directory that is in
+/// use. A directory a pre-0.34.10 server uses has no such file, so the check cannot see that server:
+/// stop it before migrating.
+const LOCK_FILE: &str = "commy.lock";
+
+struct DirLock {
+    _file: std::fs::File,
+}
+
+impl DirLock {
+    fn take(dir: &Path) -> Result<DirLock, PersistError> {
+        let path = dir.join(LOCK_FILE);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| err(format!("{}: {e}", path.display())))?;
+        match file.try_lock() {
+            Ok(()) => Ok(DirLock { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(PersistError(format!(
+                "{} is in use by another Commy server (it holds {}); stop that server first, or use a different state_dir",
+                dir.display(),
+                path.display()
+            ))),
+            Err(std::fs::TryLockError::Error(e)) => Err(err(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    /// Is a server holding `dir`? Reads only: it never creates the lock file, and a directory without
+    /// one is reported as not in use.
+    fn held(dir: &Path) -> Result<bool, PersistError> {
+        let path = dir.join(LOCK_FILE);
+        let file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(err(format!("{}: {e}", path.display()))),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(std::fs::TryLockError::Error(e)) => Err(err(format!("{}: {e}", path.display()))),
+        }
+    }
+}
+
+// ---- migrate-state: fs -> fs-durable ------------------------------------------------------------
+
+/// Which store a record is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Which {
+    State,
+    Audit,
+}
+
+/// Every kind of record the state directory holds, read typed so a damaged or unknown record is an
+/// error and not a silent drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Rec {
+    Service(ServiceRow),
+    Deleted(Tombstone),
+    Op(GrantOp),
+    Snapshot(GrantSnapshot),
+    Audit(AuditEvent),
+}
+
+impl Rec {
+    /// The bytes compared and counted: the record as JSON.
+    fn json(&self) -> Vec<u8> {
+        let v = match self {
+            Rec::Service(r) => serde_json::to_vec(r),
+            Rec::Deleted(r) => serde_json::to_vec(r),
+            Rec::Op(r) => serde_json::to_vec(r),
+            Rec::Snapshot(r) => serde_json::to_vec(r),
+            Rec::Audit(r) => serde_json::to_vec(r),
+        };
+        v.expect("these records serialise")
+    }
+
+    fn put(&self, kv: &StateKv, key: &str) -> Result<(), KvError> {
+        match self {
+            Rec::Service(r) => kv.put_record(key, r),
+            Rec::Deleted(r) => kv.put_record(key, r),
+            Rec::Op(r) => kv.put_record(key, r),
+            Rec::Snapshot(r) => kv.put_record(key, r),
+            Rec::Audit(r) => kv.put_record(key, r),
+        }
+    }
+}
+
+type Inventory = std::collections::BTreeMap<(Which, String), Rec>;
+
+fn read_all<R: Record + Send + 'static>(
+    kv: &StateKv,
+    prefix: &str,
+    which: Which,
+    wrap: fn(R) -> Rec,
+    out: &mut Inventory,
+) -> Result<(), String> {
+    for key in kv.keys(prefix).map_err(|e| format!("listing `{prefix}`: {e}"))? {
+        let rec = kv
+            .get_record::<R>(&key)
+            .map_err(|e| format!("reading `{key}`: {e}"))?
+            .ok_or_else(|| format!("`{key}` was listed and then not found"))?;
+        out.insert((which, key), wrap(rec));
+    }
+    Ok(())
+}
+
+/// Every record in the two stores. A key outside the known prefixes is an error: migrating must not
+/// drop what it does not understand.
+fn inventory(state: &StateKv, audit: &StateKv) -> Result<Inventory, String> {
+    let mut inv = Inventory::new();
+    read_all::<ServiceRow>(state, "services/", Which::State, Rec::Service, &mut inv)?;
+    read_all::<Tombstone>(state, "deleted/", Which::State, Rec::Deleted, &mut inv)?;
+    read_all::<GrantOp>(state, "grants/", Which::State, Rec::Op, &mut inv)?;
+    read_all::<GrantSnapshot>(state, SNAPSHOT_KEY, Which::State, Rec::Snapshot, &mut inv)?;
+    read_all::<AuditEvent>(audit, "audit/", Which::Audit, Rec::Audit, &mut inv)?;
+    let known = |k: &str| {
+        ["services/", "deleted/", "grants/", "audit/"].iter().any(|p| k.starts_with(p)) || k == SNAPSHOT_KEY
+    };
+    for (kv, which) in [(state, Which::State), (audit, Which::Audit)] {
+        for key in kv.keys("").map_err(|e| format!("listing every key: {e}"))? {
+            if !known(&key) || !inv.contains_key(&(which, key.clone())) {
+                return Err(format!("the store holds `{key}`, which migrate-state does not know; nothing is migrated"));
+            }
+        }
+    }
+    Ok(inv)
+}
+
+/// What a migration found or did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationReport {
+    pub outcome: MigrationOutcome,
+    pub records: u64,
+    pub bytes: u64,
+    /// (sequence, hash) of the newest audit event, if any.
+    pub audit_head: Option<(u64, String)>,
+    /// Where the fs-durable state is (or would be).
+    pub target: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrationOutcome {
+    /// Nothing written: the source was read and the plan is shown.
+    DryRun,
+    /// Written, re-read from disk and compared equal.
+    Written,
+    /// The target already holds exactly the source's records; nothing was changed.
+    AlreadyMigrated,
+}
+
+/// Why a migration stopped; each has its own exit code. Whatever the code, `state_storage` and the
+/// source directory are untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrateFailure {
+    Usage,
+    SourceInUse,
+    SourceUnreadable,
+    TargetConflict,
+    VerifyMismatch,
+    WriteFailed,
+}
+
+impl MigrateFailure {
+    pub fn code(self) -> i32 {
+        match self {
+            MigrateFailure::Usage => 2,
+            MigrateFailure::SourceInUse => 3,
+            MigrateFailure::SourceUnreadable => 4,
+            MigrateFailure::TargetConflict => 5,
+            MigrateFailure::VerifyMismatch => 6,
+            MigrateFailure::WriteFailed => 7,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MigrateFailure::Usage => "USAGE",
+            MigrateFailure::SourceInUse => "SOURCE_IN_USE",
+            MigrateFailure::SourceUnreadable => "SOURCE_UNREADABLE",
+            MigrateFailure::TargetConflict => "TARGET_CONFLICT",
+            MigrateFailure::VerifyMismatch => "VERIFY_MISMATCH",
+            MigrateFailure::WriteFailed => "WRITE_FAILED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrateError {
+    pub failure: MigrateFailure,
+    pub message: String,
+}
+
+impl std::fmt::Display for MigrateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}): {}", self.failure.name(), self.failure.code(), self.message)
+    }
+}
+
+impl std::error::Error for MigrateError {}
+
+fn fail<T>(failure: MigrateFailure, message: impl Into<String>) -> Result<T, MigrateError> {
+    Err(MigrateError { failure, message: message.into() })
+}
+
+fn head_of(inv: &Inventory) -> Option<(u64, String)> {
+    inv.iter()
+        .rev()
+        .find_map(|((w, k), r)| match (w, r) {
+            (Which::Audit, Rec::Audit(e)) => Some((audit_seq_of(k), e.hash.clone())),
+            _ => None,
+        })
+}
+
+fn totals(inv: &Inventory) -> (u64, u64) {
+    (inv.len() as u64, inv.values().map(|r| r.json().len() as u64).sum())
+}
+
+/// The source's records, read without writing anything into the source directory.
+fn read_source(from: &Path) -> Result<Inventory, MigrateError> {
+    if !from.is_dir() {
+        return fail(MigrateFailure::SourceUnreadable, format!("{} is not a directory", from.display()));
+    }
+    match DirLock::held(from) {
+        Ok(false) => {}
+        Ok(true) => {
+            return fail(
+                MigrateFailure::SourceInUse,
+                format!("a Commy server is running on {}; stop it, then run this again", from.display()),
+            )
+        }
+        Err(e) => return fail(MigrateFailure::SourceUnreadable, e.to_string()),
+    }
+    if !holds_files(&from.join("data")).map_err(|e| MigrateError { failure: MigrateFailure::SourceUnreadable, message: e.0 })?
+        && !holds_files(&from.join("audit")).map_err(|e| MigrateError { failure: MigrateFailure::SourceUnreadable, message: e.0 })?
+    {
+        let hint = if holds_files(&from.join(DURABLE_STATE)).unwrap_or(false) {
+            " (it holds the fs-durable layout already)"
+        } else {
+            ""
+        };
+        return fail(
+            MigrateFailure::SourceUnreadable,
+            format!("{} holds no state_storage = fs data (`data` and `audit`){hint}", from.display()),
+        );
+    }
+    let open = |name: &str| -> Result<StateKv, MigrateError> {
+        // Read, List and Stat only, and no scratch directory: opening must not write into the source.
+        let needs = Needs::new().with(Need::Read).with(Need::Stat).with(Need::List);
+        let config = Config::Fs { root: from.join(name), atomic_write_dir: None };
+        match Store::open(config, needs) {
+            Ok(store) => Ok(StateKv { backend: Backend::Store(store) }),
+            Err(e) => fail(MigrateFailure::SourceUnreadable, format!("{}: {e}", from.join(name).display())),
+        }
+    };
+    let (state, audit) = (open("data")?, open("audit")?);
+    inventory(&state, &audit).or_else(|m| fail(MigrateFailure::SourceUnreadable, m))
+}
+
+/// The target's records if it holds an fs-durable state, read without a lock and without writing.
+fn read_target(to: &Path) -> Result<Inventory, String> {
+    let open = |name: &str| StateKv::open_durable_existing(&to.join(name)).map_err(|e| e.0);
+    inventory(&open(DURABLE_STATE)?, &open(DURABLE_AUDIT)?)
+}
+
+fn sibling(to: &Path, suffix: &str) -> PathBuf {
+    let mut s = to.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+/// Copy the fs state under `from` into a new fs-durable state at `to` (`apply`), or only read and
+/// report (`!apply`). Never writes into `from`; never changes a setting; `to` appears only once its
+/// records have been read back from disk and compared equal.
+pub fn migrate_state(from: &Path, to: &Path, apply: bool) -> Result<MigrationReport, MigrateError> {
+    migrate_state_with(from, to, apply, &|_, _| {})
+}
+
+fn migrate_state_with(
+    from: &Path,
+    to: &Path,
+    apply: bool,
+    after_write: &dyn Fn(&StateKv, &StateKv),
+) -> Result<MigrationReport, MigrateError> {
+    // The real path of the deepest part that exists, then the rest as written, so a directory that
+    // does not exist yet is compared in the same form as one that does.
+    let norm = |p: &Path| -> PathBuf {
+        let mut rest = Vec::new();
+        let mut cur = p.to_path_buf();
+        loop {
+            if let Ok(real) = std::fs::canonicalize(&cur) {
+                return rest.iter().rev().fold(real, |acc, c| acc.join(c));
+            }
+            match (cur.file_name().map(|n| n.to_owned()), cur.parent().map(Path::to_path_buf)) {
+                (Some(name), Some(parent)) => {
+                    rest.push(name);
+                    cur = parent;
+                }
+                _ => return p.to_path_buf(),
+            }
+        }
+    };
+    let (nf, nt) = (norm(from), norm(to));
+    if nf == nt || nt.starts_with(&nf) || nf.starts_with(&nt) {
+        return fail(
+            MigrateFailure::Usage,
+            "the target must be a new directory, not the source and not inside it (a migration never works in place)",
+        );
+    }
+    let source = read_source(from)?;
+    let (records, bytes) = totals(&source);
+    let audit_head = head_of(&source);
+    let report = |outcome| MigrationReport { outcome, records, bytes, audit_head: audit_head.clone(), target: to.to_path_buf() };
+
+    if holds_files(to).map_err(|e| MigrateError { failure: MigrateFailure::TargetConflict, message: e.0 })? {
+        return match read_target(to) {
+            Ok(found) if found == source => Ok(report(MigrationOutcome::AlreadyMigrated)),
+            Ok(_) => fail(
+                MigrateFailure::TargetConflict,
+                format!("{} already holds different state; choose another --to or remove it yourself (this command never deletes)", to.display()),
+            ),
+            Err(m) => fail(
+                MigrateFailure::TargetConflict,
+                format!("{} is not empty and does not hold an fs-durable state that can be read ({m})", to.display()),
+            ),
+        };
+    }
+    if !apply {
+        return Ok(report(MigrationOutcome::DryRun));
+    }
+    let partial = sibling(to, ".partial");
+    if partial.exists() {
+        return fail(
+            MigrateFailure::TargetConflict,
+            format!("{} is left from an earlier run; look at it and remove it yourself, then run this again", partial.display()),
+        );
+    }
+    let wf = |m: String| MigrateError { failure: MigrateFailure::WriteFailed, message: m };
+    {
+        let state = StateKv::open_durable(&partial.join(DURABLE_STATE)).map_err(|e| wf(e.0))?;
+        let audit = StateKv::open_durable(&partial.join(DURABLE_AUDIT)).map_err(|e| wf(e.0))?;
+        for ((which, key), rec) in &source {
+            let kv = if *which == Which::State { &state } else { &audit };
+            rec.put(kv, key).map_err(|e| wf(format!("writing `{key}`: {e}")))?;
+        }
+        after_write(&state, &audit);
+    }
+    let found = read_target(&partial).map_err(|m| MigrateError {
+        failure: MigrateFailure::VerifyMismatch,
+        message: format!("re-reading what was written failed: {m}; nothing was switched; {} is left for you to look at", partial.display()),
+    })?;
+    if found != source {
+        let (fr, fb) = totals(&found);
+        return fail(
+            MigrateFailure::VerifyMismatch,
+            format!(
+                "what was written does not match the source (source: {records} records, {bytes} bytes, audit head {audit_head:?}; written: {fr} records, {fb} bytes, audit head {:?}); nothing was switched; {} is left for you to look at",
+                head_of(&found),
+                partial.display()
+            ),
+        );
+    }
+    std::fs::rename(&partial, to).map_err(|e| wf(format!("moving {} to {}: {e}", partial.display(), to.display())))?;
+    Ok(report(MigrationOutcome::Written))
+}
+
+/// `commy migrate-state --from <state_dir> [--to <dir>] [--apply]`: parse, run, print, and return the
+/// process exit code (0, or a [`MigrateFailure`] code).
+pub fn migrate_state_cli(args: &[String], out: &mut dyn std::io::Write, err_out: &mut dyn std::io::Write) -> i32 {
+    let (mut from, mut to, mut apply) = (None, None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--from" => from = it.next().cloned(),
+            "--to" => to = it.next().cloned(),
+            "--apply" => apply = true,
+            other => {
+                let _ = writeln!(err_out, "[migrate-state] {}", MigrateError { failure: MigrateFailure::Usage, message: format!("unknown argument `{other}`; usage: commy migrate-state --from <state_dir> [--to <new dir>] [--apply]") });
+                return MigrateFailure::Usage.code();
+            }
+        }
+    }
+    let Some(from) = from else {
+        let _ = writeln!(err_out, "[migrate-state] {}", MigrateError { failure: MigrateFailure::Usage, message: "--from <state_dir> is required; usage: commy migrate-state --from <state_dir> [--to <new dir>] [--apply]".into() });
+        return MigrateFailure::Usage.code();
+    };
+    let from = PathBuf::from(from);
+    let to = to.map(PathBuf::from).unwrap_or_else(|| sibling(&from, ".durable"));
+    match migrate_state(&from, &to, apply) {
+        Ok(r) => {
+            let head = r.audit_head.as_ref().map_or("none".to_string(), |(s, h)| format!("{s}:{h}"));
+            let what = match r.outcome {
+                MigrationOutcome::DryRun => "DRY RUN: nothing was written. Run again with --apply to write the target",
+                MigrationOutcome::Written => "WRITTEN: the target was re-read from disk and matches the source",
+                MigrationOutcome::AlreadyMigrated => "ALREADY MIGRATED: the target holds exactly the source's records; nothing was changed",
+            };
+            let _ = writeln!(out, "[migrate-state] {what}");
+            let _ = writeln!(out, "[migrate-state] source {} (never modified); target {}", from.display(), r.target.display());
+            let _ = writeln!(out, "[migrate-state] {} records, {} bytes (as JSON), audit head {head}", r.records, r.bytes);
+            let _ = writeln!(out, "[migrate-state] state_storage and state_dir were NOT changed. To use the target: stop the server, set state_storage = \"fs-durable\" and state_dir = \"{}\", start it.", r.target.display());
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(err_out, "[migrate-state] {e}");
+            let _ = writeln!(err_out, "[migrate-state] nothing was switched; the source directory and state_storage are unchanged");
+            e.failure.code()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1402,6 +1842,7 @@ mod tests {
         Persistence::from_stores(
             StateKv::open_registry_memory().unwrap(),
             StateKv::open_registry_memory().unwrap(),
+            None,
         )
         .unwrap()
     }
@@ -1540,5 +1981,274 @@ mod tests {
             holds_files(&root.join("top")).is_err(),
             "a path that is a file, not a directory, is an error and not an empty answer"
         );
+    }
+
+    // ---- migrate-state ----------------------------------------------------------------------------
+
+    /// An fs-layout state directory with services (one deleted), grant operations (one compacted away,
+    /// so the numbers have a gap) and audit events.
+    fn fs_source(dir: &Path) {
+        let p = Persistence::open(dir).unwrap();
+        p.put_service("a", &row(1)).unwrap();
+        p.put_service("b", &row(2)).unwrap();
+        p.delete_service("b", "t", "svc2").unwrap();
+        for c in ["c1", "c2", "c3"] {
+            p.append_grant_op(&op(c)).unwrap();
+        }
+        p.compact_grants(&GrantSnapshot { through: 0, rows: vec![] }).unwrap();
+        for l in ["one", "two", "three"] {
+            p.append_audit(l).unwrap();
+        }
+    }
+
+    /// Every file and directory under `dir` with its bytes: what "never modified" compares.
+    fn tree(dir: &Path) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+        fn walk(base: &Path, d: &Path, out: &mut std::collections::BTreeMap<String, Option<Vec<u8>>>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let e = e.unwrap();
+                let rel = e.path().strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                if e.file_type().unwrap().is_dir() {
+                    out.insert(rel, None);
+                    walk(base, &e.path(), out);
+                } else {
+                    // The lock file of a running server cannot be read on Windows while it is locked.
+                    let bytes = if rel.ends_with(LOCK_FILE) { Some(Vec::new()) } else { Some(std::fs::read(e.path()).unwrap()) };
+                    out.insert(rel, bytes);
+                }
+            }
+        }
+        let mut out = Default::default();
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    fn cli(args: &[&str]) -> (i32, String, String) {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        let code = migrate_state_cli(&args, &mut o, &mut e);
+        (code, String::from_utf8(o).unwrap(), String::from_utf8(e).unwrap())
+    }
+
+    fn two_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("state"), root.path().join("new"));
+        fs_source(&from);
+        (root, from, to)
+    }
+
+    fn f(p: &Path) -> &str {
+        p.to_str().unwrap()
+    }
+
+    #[test]
+    fn a_dry_run_is_the_default_and_writes_nothing_anywhere() {
+        let (root, from, to) = two_dirs();
+        let before = tree(root.path());
+        let (code, out, _) = cli(&["--from", f(&from), "--to", f(&to)]);
+        assert_eq!(code, 0);
+        assert!(out.contains("DRY RUN: nothing was written"), "{out}");
+        assert_eq!(tree(root.path()), before, "no file, directory or byte changed, target included");
+        assert!(!to.exists() && !sibling(&to, ".partial").exists());
+    }
+
+    #[test]
+    fn apply_copies_every_record_and_the_new_state_opens_as_fs_durable() {
+        let (_root, from, to) = two_dirs();
+        let src = Persistence::open(&from).unwrap();
+        let (services, ops, audit, head) =
+            (src.load_services().unwrap(), src.load_grant_ops().unwrap(), src.load_audit(None, 100).unwrap(), src.audit_head().unwrap());
+        drop(src);
+        let (code, out, e) = cli(&["--from", f(&from), "--to", f(&to), "--apply"]);
+        assert_eq!(code, 0, "{out}{e}");
+        assert!(out.contains("WRITTEN") && out.contains("matches the source"), "{out}");
+        let p = Persistence::open_storage(&to, StateStorage::FsDurable).unwrap();
+        assert_eq!(p.load_services().unwrap(), services);
+        assert_eq!(p.load_grant_ops().unwrap(), ops, "the operations and their gap in numbering survive");
+        assert_eq!(p.load_audit(None, 100).unwrap(), audit);
+        assert_eq!(p.audit_head().unwrap(), head, "the audit chain head is the same");
+        assert!(p.verify_audit().unwrap().first_bad.is_none());
+        assert_eq!(p.append_grant_op(&op("c4")).unwrap(), 3, "the next number continues after the last one");
+        assert!(!sibling(&to, ".partial").exists(), "the partial directory became the target");
+    }
+
+    #[test]
+    fn the_source_is_never_modified_by_a_dry_run_or_an_apply() {
+        let (_root, from, to) = two_dirs();
+        let before = tree(&from);
+        assert_eq!(cli(&["--from", f(&from), "--to", f(&to)]).0, 0);
+        assert_eq!(cli(&["--from", f(&from), "--to", f(&to), "--apply"]).0, 0);
+        assert_eq!(cli(&["--from", f(&from), "--to", f(&to), "--apply"]).0, 0);
+        assert_eq!(tree(&from), before);
+        Persistence::open(&from).unwrap().load_services().unwrap(); // and it still opens as fs
+    }
+
+    #[test]
+    fn a_directory_a_server_holds_is_refused_with_a_named_code_and_nothing_is_written() {
+        let (root, from, to) = two_dirs();
+        let _running = Persistence::open(&from).unwrap();
+        let before = tree(root.path());
+        let e = migrate_state(&from, &to, true).unwrap_err();
+        assert_eq!(e.failure, MigrateFailure::SourceInUse);
+        let (code, _, err) = cli(&["--from", f(&from), "--to", f(&to), "--apply"]);
+        assert_eq!(code, 3);
+        assert!(err.contains("SOURCE_IN_USE") && err.contains("stop it"), "{err}");
+        assert_eq!(tree(root.path()), before);
+    }
+
+    #[test]
+    fn a_second_server_on_the_same_state_directory_is_refused_until_the_first_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Persistence::open(dir.path()).unwrap();
+        let e = Persistence::open(dir.path()).err().expect("refused");
+        assert!(e.0.contains("in use by another Commy server"), "{e}");
+        let e = Persistence::open_storage(dir.path(), StateStorage::FsDurable).err().expect("refused");
+        assert!(e.0.contains("in use by another Commy server"), "{e}");
+        drop(first);
+        Persistence::open(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn a_target_that_holds_something_else_is_refused_and_left_as_it_was() {
+        let (root, from, to) = two_dirs();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("notes.txt"), b"mine").unwrap();
+        let before = tree(root.path());
+        for args in [vec!["--from", f(&from), "--to", f(&to)], vec!["--from", f(&from), "--to", f(&to), "--apply"]] {
+            let (code, _, err) = cli(&args);
+            assert_eq!(code, 5, "{err}");
+            assert!(err.contains("TARGET_CONFLICT"), "{err}");
+        }
+        assert_eq!(tree(root.path()), before);
+        // a different fs-durable state is a conflict too
+        let other = root.path().join("other");
+        Persistence::open_storage(&other, StateStorage::FsDurable).unwrap().put_service("x", &row(9)).unwrap();
+        let e = migrate_state(&from, &other, true).unwrap_err();
+        assert_eq!(e.failure, MigrateFailure::TargetConflict);
+    }
+
+    #[test]
+    fn a_leftover_partial_directory_is_refused_not_overwritten() {
+        let (root, from, to) = two_dirs();
+        std::fs::create_dir_all(sibling(&to, ".partial")).unwrap();
+        let before = tree(root.path());
+        let e = migrate_state(&from, &to, true).unwrap_err();
+        assert_eq!(e.failure, MigrateFailure::TargetConflict);
+        assert!(e.message.contains(".partial"), "{e}");
+        assert_eq!(tree(root.path()), before);
+    }
+
+    #[test]
+    fn a_write_that_does_not_read_back_the_same_exits_with_a_mismatch_and_nothing_appears_at_the_target() {
+        type Tamper = Box<dyn Fn(&StateKv, &StateKv)>;
+        let cases: Vec<(&str, Tamper)> = vec![
+            ("a record lost", Box::new(|s, _| s.delete("services/a").unwrap())),
+            ("a record changed", Box::new(|s, _| s.put_record("services/a", &row(7)).unwrap())),
+            ("an audit event lost", Box::new(|_, a| a.delete("audit/00000000000000000002").unwrap())),
+            ("a record added", Box::new(|s, _| s.put_record("services/zz", &row(8)).unwrap())),
+        ];
+        for (name, tamper) in cases {
+            let (_root, from, to) = two_dirs();
+            let before = tree(&from);
+            let e = migrate_state_with(&from, &to, true, &*tamper).unwrap_err();
+            assert_eq!(e.failure, MigrateFailure::VerifyMismatch, "{name}: {e}");
+            assert!(e.message.contains("nothing was switched"), "{name}: {e}");
+            assert!(!to.exists(), "{name}: the target must not appear");
+            assert!(sibling(&to, ".partial").exists(), "{name}: the partial is left to look at");
+            assert_eq!(tree(&from), before, "{name}");
+            assert_eq!(e.failure.code(), 6);
+        }
+    }
+
+    #[test]
+    fn a_second_run_on_a_completed_target_says_so_and_changes_nothing() {
+        let (root, from, to) = two_dirs();
+        assert_eq!(migrate_state(&from, &to, true).unwrap().outcome, MigrationOutcome::Written);
+        let before = tree(root.path());
+        for apply in [true, false] {
+            let r = migrate_state(&from, &to, apply).unwrap();
+            assert_eq!(r.outcome, MigrationOutcome::AlreadyMigrated);
+        }
+        let (code, out, _) = cli(&["--from", f(&from), "--to", f(&to), "--apply"]);
+        assert_eq!((code, out.contains("ALREADY MIGRATED")), (0, true));
+        assert_eq!(tree(root.path()), before, "not one byte changed, the target included");
+    }
+
+    #[test]
+    fn migrating_changes_no_setting_and_the_report_says_the_operator_switches_by_hand() {
+        let (_root, from, to) = two_dirs();
+        let (_, out, _) = cli(&["--from", f(&from), "--to", f(&to), "--apply"]);
+        assert!(out.contains("state_storage and state_dir were NOT changed"), "{out}");
+        assert!(out.contains("state_storage = \"fs-durable\""), "{out}");
+        assert_eq!(StateStorage::default(), StateStorage::Fs);
+        // the target is a different directory than the source, never the source rewritten in place
+        assert!(holds_files(&from.join("data")).unwrap() && !holds_files(&from.join(DURABLE_STATE)).unwrap());
+    }
+
+    #[test]
+    fn the_report_counts_records_and_bytes_and_names_the_audit_head() {
+        let (_root, from, to) = two_dirs();
+        let r = migrate_state(&from, &to, true).unwrap();
+        // services/a, deleted/b, services/b is gone, grants c2 and c3, the snapshot, three audit events
+        assert_eq!(r.records, 8);
+        assert!(r.bytes > 0);
+        let (seq, hash) = r.audit_head.unwrap();
+        assert_eq!(seq, 2);
+        assert!(!hash.is_empty());
+        let again = migrate_state(&from, &to, false).unwrap();
+        assert_eq!((again.records, again.bytes), (r.records, r.bytes));
+    }
+
+    #[test]
+    fn working_in_place_or_inside_the_source_is_refused() {
+        let (_root, from, _to) = two_dirs();
+        for to in [from.clone(), from.join("inside"), from.parent().unwrap().to_path_buf()] {
+            let e = migrate_state(&from, &to, true).unwrap_err();
+            assert_eq!(e.failure, MigrateFailure::Usage, "{}", to.display());
+        }
+    }
+
+    #[test]
+    fn a_source_that_is_empty_missing_or_already_fs_durable_is_refused_and_a_stranger_key_stops_it() {
+        let root = tempfile::tempdir().unwrap();
+        let to = root.path().join("new");
+        for from in [root.path().join("missing"), root.path().join("empty")] {
+            std::fs::create_dir_all(root.path().join("empty")).unwrap();
+            assert_eq!(migrate_state(&from, &to, true).unwrap_err().failure, MigrateFailure::SourceUnreadable);
+        }
+        let durable = root.path().join("durable");
+        Persistence::open_storage(&durable, StateStorage::FsDurable).unwrap().put_service("a", &row(1)).unwrap();
+        let e = migrate_state(&durable, &to, true).unwrap_err();
+        assert_eq!(e.failure, MigrateFailure::SourceUnreadable);
+        assert!(e.message.contains("fs-durable layout already"), "{e}");
+        // a key migrate-state does not know is an error, not a silent drop
+        let (_r, from, to2) = two_dirs();
+        {
+            let p = Persistence::open(&from).unwrap();
+            p.store.put_record("mystery/x", &row(5)).unwrap();
+        }
+        let e = migrate_state(&from, &to2, true).unwrap_err();
+        assert_eq!(e.failure, MigrateFailure::SourceUnreadable);
+        assert!(e.message.contains("mystery/x"), "{e}");
+        assert!(!to2.exists());
+    }
+
+    #[test]
+    fn the_command_line_names_its_mistakes_and_defaults_the_target_next_to_the_source() {
+        assert_eq!(cli(&[]).0, 2);
+        let (c, _, e) = cli(&["--from", "x", "--frobnicate"]);
+        assert_eq!(c, 2);
+        assert!(e.contains("USAGE") && e.contains("frobnicate"), "{e}");
+        let (_root, from, _to) = two_dirs();
+        let (code, out, _) = cli(&["--from", f(&from)]);
+        assert_eq!(code, 0);
+        assert!(out.contains(&format!("{}.durable", from.display())), "{out}");
+        assert!(!sibling(&from, ".durable").exists(), "a dry run does not create it");
+        assert_eq!(MigrateFailure::SourceInUse.name(), "SOURCE_IN_USE");
+        let codes = [
+            MigrateFailure::Usage, MigrateFailure::SourceInUse, MigrateFailure::SourceUnreadable,
+            MigrateFailure::TargetConflict, MigrateFailure::VerifyMismatch, MigrateFailure::WriteFailed,
+        ]
+        .map(MigrateFailure::code);
+        assert_eq!(codes, [2, 3, 4, 5, 6, 7]);
     }
 }
