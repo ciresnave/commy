@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.8 - 2026-12-18 (allocated by pm-assist; docs, MSRV metadata and a parked dispatch-only workflow, not breaking)
+
+- **Docs:** an operator UPGRADING page (0.27.0 to 0.34.6); ROADMAP rows R41 and R42.
+- **MSRV:** rust-version 1.95 (1.95.0 builds and passes), stated in the README.
+- **CI:** a parked, dispatch-only workflow for the second-account test; no push or pull_request trigger.
+
 ## 0.34.7 - 2026-12-18 (allocated by pm-assist; internal seam, tests and docs, not breaking)
 
 - Internal: `persist.rs` keeps its state behind a `StateKv` seam (no behaviour change); tests for the remaining R40 mutants; a design note for durable state on the registry.
