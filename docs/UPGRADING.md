@@ -33,6 +33,13 @@ the daily publish. Build from `main` (needs Rust 1.95), or take 0.34.0. No prebu
    per-tenant authentication databases (`auth_dir`, `COMMY_AUTH_DIR`). A start with a new version reads them in place.
 2. Read your configuration file and `COMMY_*` variables against `commy.schema.toml`: since 0.29.1 a wrong type, an out-of-range port or an
    unknown `tls_client_auth` word stops the start with a named error instead of being ignored.
+   To check without touching your real data, start the new binary once against empty scratch directories and your real file:
+   `COMMY_CONFIG=<your file> COMMY_STATE_DIR=<empty dir> COMMY_AUTH_DIR=<empty dir> commy`. A bad value stops it on the first line after
+   start with `[Commy] cannot start: the configuration file is invalid: <key> from <file or environment variable>: <reason>`. Measured
+   2026-12-18 on 0.34.7: `listen_port = "abc"` (expected int), `tls_client_auth = "sometimes"` (not one of off, optional, required),
+   `COMMY_LISTEN_PORT=abc` and `COMMY_LISTEN_PORT=0` (outside 1..=65535) were each refused this way, exit 1. A valid file passes that
+   check and prints `Configuration file: <path>`; the start can then still stop for another reason, such as
+   `COMMY_AUTH_MASTER_SECRET is not set` (set it to any valid value for the check). Stop the scratch run with Ctrl-C; use a free port.
 
 ## Release by release
 
@@ -70,6 +77,5 @@ A fresh agent (Sonnet, no repository access beyond this page and a sample 0.33.0
 0.34.6. It found the right steps and changed no setting, which is the right answer for that file. Gaps it named, and what this page now
 does about each: where to get 0.34.6 and what Rust version matters (added "Getting 0.34.6"); no whole-range row for 0.33 to 0.34 (added the
 quick path); no rollback statement (added "Going back"); where `commy.example.toml` is (added); no way to check the version (stated as
-not documented, one thing marked not checked); whether hot reload survived the 0.34.0 configuration change (marked not checked). Not
-fixed: the pre-upgrade check in step 2 is a manual read of `commy.schema.toml`, there is no tool for it; and the file form of
-`auth_methods` (string or list) is shown only by `commy.example.toml`.
+not documented, one thing marked not checked); whether hot reload survived the 0.34.0 configuration change (marked not checked). Step 2 now
+gives a scratch-start recipe (R42); there is still no check-only flag.
