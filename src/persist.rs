@@ -2238,6 +2238,12 @@ mod tests {
         let (_root, from, to) = two_dirs();
         std::fs::remove_file(from.join(LOCK_FILE)).unwrap();
         assert!(!DirLock::held(&from).unwrap());
+        // a lock path that cannot be opened for a reason other than absence is an error, not "free"
+        std::fs::create_dir(from.join(LOCK_FILE)).unwrap();
+        if cfg!(windows) {
+            assert!(DirLock::held(&from).is_err());
+        }
+        std::fs::remove_dir(from.join(LOCK_FILE)).unwrap();
         let r = migrate_state(&from, &to, false).unwrap();
         assert_eq!(r.records, 8);
         // each record is more than a byte of JSON, so the byte count is of the records themselves
