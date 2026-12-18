@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.34.3 - 2026-12-17 (allocated by pm-assist; dependency update, not breaking for deployments)
+- **`auth-framework` 0.6.0-rc368 refuses credentials for a subject with no account record (its rc347; GHSA-742x-c9cx-9g4v). Commy's own credential path already did, so a deployment sees no change.** Measured: the test `a_jwt_for_a_subject_with_no_account_record_is_refused` (a correctly signed JWT for a subject nobody registered is rejected; one for a registered subject is accepted) passes on `auth-framework` rc341 and on rc368 alike. What changed is `AuthFramework::validate_token` and the session and introspection paths, which Commy's server does not use (its verifier calls `validate_access_jwt`, `validate_api_key` and the password login). Only code that calls `validate_token` itself, as Commy's own `auth` unit test did, must register the subject first.
+- Dependencies: `persistant` 0.21.0 to 0.30.2 (Commy uses only `persistant::Config`, `Faults` and `Persistence`, default features: nothing to change for library callers), `configurant` 0.14.1, `tokio-tungstenite` 0.30, `auth-framework` 0.6.0-rc368 (`role-system` 1.3.0 and `tokio-cron-scheduler` leave the lock). `chrono` stays in the tree through `auth-framework` until its rc371 is published (R34).
+- CI: the portfolio job is repinned to CodeRipper 0.52.4. Docs: R8 decision note (`docs/R8-DECISION-NOTE.md`); ROADMAP blockers for R14, R21, R28 and R34 updated.
+
 ## 0.34.2 - 2026-12-17 (allocated by pm-assist; CI only, not breaking)
 
 - CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
@@ -102,7 +107,6 @@
 - **Breaking (library):** `GrantStore` gains `snapshot` and `restore`; `Server` gains the public field `grant_compact_after`.
 - Tests: `tests/grant_compaction.rs` (full replay against snapshot replay over random grant and revoke sequences, the threshold, session imports), `tests/restart.rs` (real kill and restart with a compacted log).
 ## 0.26.3
-- CI only: the `portfolio` job is repinned to `ciresnave/coderipper` `ee9c3950` (0.9.24; was `d14a22b6`, 0.9.14). 0.9.24 adds the patent-index match and lockfile reading; a transitive match is at most Medium and cannot fail the gate. No code change.
 ## 0.26.2
 - CI config only: `.coderipper.toml` waives the `licence` finding "LICENSE names a person as the copyright holder" (holder is CireSnave until the entities exist, board 272, 2026-10-24). The `SEC-002` finding at `src/bin/gen_certs.rs` is waived as history only (the key embedded before 0.22.0). Tests only: the three bare `Rotations::finish` calls in `rotation.rs` tests now `assert!` that a rotation was running (CodeRipper `unused-return-values`).
 ## 0.26.1

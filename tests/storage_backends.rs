@@ -33,8 +33,13 @@ async fn test_memory_storage_backend() {
 
     // Verify we can authenticate
     let auth_fw = context.auth().write().await;
+    // auth-framework rc347: a token is accepted only for a subject with an account record.
+    let user_id = auth_fw
+        .register_user("test_user", "test_user@example.com", "S3cur3-P@ssw0rd!x")
+        .await
+        .unwrap();
     let token = auth_fw
-        .create_auth_token("test_user", vec!["read".to_string()], "jwt", None)
+        .create_auth_token(&user_id, vec!["read".to_string()], "jwt", None)
         .await;
 
     assert!(
@@ -111,8 +116,13 @@ async fn test_token_lifetime_configuration() {
     context.initialize().await.unwrap();
 
     let auth_fw = context.auth().write().await;
+    // auth-framework rc347: a token is accepted only for a subject with an account record.
+    let user_id = auth_fw
+        .register_user("test_user", "test_user@example.com", "S3cur3-P@ssw0rd!x")
+        .await
+        .unwrap();
     let token = auth_fw
-        .create_auth_token("test_user", vec!["read".to_string()], "jwt", None)
+        .create_auth_token(&user_id, vec!["read".to_string()], "jwt", None)
         .await
         .unwrap();
 
