@@ -244,6 +244,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn has_any_and_has_all_distinguish_present_from_absent() {
+        let mut perms = PermissionSet::new();
+        perms.grant(Permission::TenantRead);
+        assert!(perms.has_any(&[Permission::TenantRead, Permission::TenantAdmin]));
+        assert!(!perms.has_any(&[Permission::TenantAdmin]), "none held");
+        assert!(!perms.has_any(&[]), "nothing asked");
+        assert!(perms.has_all(&[Permission::TenantRead]));
+        assert!(!perms.has_all(&[Permission::TenantRead, Permission::TenantAdmin]), "one missing");
+        assert!(perms.has_all(&[]), "vacuously");
+    }
+
+    #[test]
     fn test_permission_set_hierarchy() {
         let mut perms = PermissionSet::new();
         

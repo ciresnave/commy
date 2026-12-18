@@ -420,6 +420,58 @@ mod tests {
             Some(SetupError::MasterSecretMissing),
             "there is no default"
         );
+        // One test, not several: the environment is process-wide.
+        std::env::set_var(MASTER_SECRET_ENV, "");
+        assert_eq!(
+            FrameworkVerifier::from_env(dir.path()).err(),
+            Some(SetupError::MasterSecretMissing),
+            "an empty value is the same as unset"
+        );
+        std::env::set_var(MASTER_SECRET_ENV, MASTER);
+        assert!(FrameworkVerifier::from_env(dir.path()).is_ok(), "a set, long-enough secret starts the verifier");
+        std::env::remove_var(MASTER_SECRET_ENV);
+    }
+
+    #[test]
+    fn setup_errors_say_which_variable_and_why() {
+        let missing = SetupError::MasterSecretMissing.to_string();
+        assert!(missing.contains(MASTER_SECRET_ENV) && missing.contains("no default"), "{missing}");
+        let short = SetupError::MasterSecretTooShort.to_string();
+        assert!(short.contains(MASTER_SECRET_ENV) && short.contains("at least"), "{short}");
+    }
+
+    #[test]
+    fn subjects_are_bounded_and_limited_to_a_safe_alphabet() {
+        assert!(valid_subject("alice"));
+        assert!(valid_subject("a_b-c.d@e:f9"));
+        assert!(!valid_subject(""), "empty");
+        assert!(valid_subject(&"a".repeat(commy_wire::MAX_CLIENT_ID_LEN)), "at the limit");
+        assert!(!valid_subject(&"a".repeat(commy_wire::MAX_CLIENT_ID_LEN + 1)), "over the limit");
+        assert!(!valid_subject("has space"));
+        assert!(!valid_subject("a/b"));
+        assert!(!valid_subject("a\u{e9}"), "non-ASCII");
+    }
+
+    #[tokio::test]
+    async fn file_format_is_read_from_either_auth_framework_table() {
+        async fn with_tables(tables: &[&str]) -> Result<FileFormat, String> {
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+            for t in tables {
+                let ddl: &'static str = match *t {
+                    "auth_tokens" => "CREATE TABLE auth_tokens (x INTEGER)",
+                    "kv_store" => "CREATE TABLE kv_store (x INTEGER)",
+                    "persistant_kv" => "CREATE TABLE persistant_kv (x INTEGER)",
+                    other => panic!("unknown test table {other}"),
+                };
+                sqlx::query(ddl).execute(&pool).await.unwrap();
+            }
+            file_format(&pool).await
+        }
+        assert_eq!(with_tables(&[]).await, Ok(FileFormat::Empty));
+        assert_eq!(with_tables(&["auth_tokens"]).await, Ok(FileFormat::AuthFramework));
+        assert_eq!(with_tables(&["kv_store"]).await, Ok(FileFormat::AuthFramework));
+        assert_eq!(with_tables(&["persistant_kv"]).await, Ok(FileFormat::Persistant));
+        assert!(with_tables(&["persistant_kv", "kv_store"]).await.is_err());
     }
 
     #[test]
