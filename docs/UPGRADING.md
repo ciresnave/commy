@@ -1,0 +1,73 @@
+# Upgrading Commy (for the operator)
+
+Built 2026-12-18 from `CHANGELOG.md` (0.27.0 to 0.34.6) and `commy.schema.toml`, not from memory. Where a release's entry does not
+say what an operator must do, this page says "not classified" and does not guess. "Library callers" (code that depends on the `commy`
+crate) are mentioned only where it changes what a server operator sees; their breaking changes are in the CHANGELOG.
+
+**Versions in use.** crates.io: the newest published `commy` is 0.34.0 (the releases after it, 0.34.1 to 0.34.6, are not on crates.io
+yet); the newest git tag is `v0.34.0` (read 2026-12-18). Published releases are 0.4.1, 0.19.0, 0.19.5, 0.19.8, 0.21.0, 0.27.3, 0.27.7,
+0.28.0, 0.29.0, 0.31.0, 0.34.0. **This page starts at 0.27.0.** From anything older (0.19 to 0.26) it is **not classified**: read
+`CHANGELOG.md` from your version up, and take a backup first (below).
+
+**Rust.** Building from source needs Rust 1.95 (`rust-version` in `Cargo.toml`, README). The floor comes from the dependencies, not from
+Commy's own code. Before 0.34.6 the manifest declared none.
+
+## Quick path: 0.33.x to 0.34.6
+
+Rows 0.33.0 to 0.34.6 below, in order. No setting changed its meaning and none is required. New and optional: `auth_storage` (0.34.4, default
+`sqlite`, which is what you already read). Do the two steps under "Before any upgrade". Then start the new server and check:
+the first error line (it names the key), a login per credential method you use, and the log for "why a tenant's authentication database
+failed to open" (0.33.0). No version flag or health command is documented in this repository: read the version from the startup log or
+`Cargo.toml` of the build you installed (**not checked**: whether the startup log prints it).
+
+**Getting 0.34.6.** crates.io has 0.34.0 as its newest release and the newest tag is `v0.34.0`; 0.34.1 to 0.34.6 exist on `main` only until
+the daily publish. Build from `main` (needs Rust 1.95), or take 0.34.0. No prebuilt binary is documented here.
+
+**Going back.** Stop the server, restore the copies from step 1, start the older version. A rollback without the copies is **not tested**.
+
+## Before any upgrade
+
+1. Stop the server, copy the state directory (`state_dir`, `COMMY_STATE_DIR`; it holds the state store and the audit log) and the
+   per-tenant authentication databases (`auth_dir`, `COMMY_AUTH_DIR`). A start with a new version reads them in place.
+2. Read your configuration file and `COMMY_*` variables against `commy.schema.toml`: since 0.29.1 a wrong type, an out-of-range port or an
+   unknown `tls_client_auth` word stops the start with a named error instead of being ignored.
+
+## Release by release
+
+| You are on | Going to | Change | Check |
+|---|---|---|---|
+| any 0.27.x before 0.27.14 | 0.27.14 | nothing | The audit log gains an optional tenant tag on new events; events written before are untagged and are returned to nobody by `ReadAudit`. `Heartbeat` replies now echo `request_id`. |
+| 0.27.0 | 0.27.0 | nothing | The grant log is compacted once `COMMY_GRANT_COMPACT_AFTER` operations are stored (default 1000; `0` turns it off), and at start when that many wait. A snapshot `grant-snapshot/current` appears in the state store. |
+| 0.27.1 | 0.27.1 | nothing | New setting `rotation_min_interval_ms` (`COMMY_ROTATION_MIN_INTERVAL_MS`, default 1000): least time between two rotations of one service. |
+| 0.27.3 | 0.27.3 | nothing | Hot reload: the file is looked at every 5 seconds; `fill_timeout_ms`, `drain_timeout_ms`, `rotation_min_interval_ms`, `max_service_size`, `audit_max_events`, `grant_compact_after` apply without a restart. A file that does not parse, or holds an unknown or forbidden key, is rejected whole and the current settings stay. A line removed from the file puts that setting back to its default; the environment still beats the file. |
+| 0.27.7, 0.27.12 | 0.28.0 | `auth-framework` moved (rc150, rc202) | **Not classified:** what an operator sees from these `auth-framework` bumps is in its own CHANGELOG, which this repository's CHANGELOG does not summarise. |
+| 0.27.x | 0.28.0 | nothing for clients; library callers: **Breaking** | New audit events use the `v2:` hash, which covers the tenant tag. Older events keep verifying; a log may hold both; a hash with an unknown prefix is refused. `ReadAudit` is rate limited per session (burst 10, then 30 a minute). **Rolling back below 0.28 after v2 events were written: not checked** (the CHANGELOG says an unknown prefix is refused; whether 0.27.14 refuses `v2:` was not tested). |
+| 0.28.0 | 0.28.1 | nothing | `persistant` moved to 0.18.30. An SQLite, opendal or server version nobody recorded is refused **at open**; an unusual bundled SQLite should expect that. |
+| 0.28.x | 0.29.0 | nothing, unless you want Basic or mTLS | New settings: `auth_methods` (`COMMY_AUTH_METHODS`, default `api_key,jwt`; `basic` and `mtls` are opt-in; `custom` is never offered), `tls_client_ca_path`, `tls_client_auth` (`off` default, `optional`, `required`). A bad `auth_methods` value, or `mtls` without `tls_client_auth`, stops the start. **Clients must send exactly one credential method and no unknown fields** (`commy-wire` 0.6.0): a client that sent stray fields is now refused. |
+| 0.29.0 | 0.29.1 | check your values | See "Before any upgrade", step 2. `COMMY_LISTEN_PORT=abc` or `COMMY_TLS_CLIENT_AUTH=sometimes` now stops the start. 0.28.1 was tagged and released on GitHub but never published to crates.io. |
+| 0.29.x | 0.30.0 | nothing | New optional `tls_client_crl_path` (`COMMY_TLS_CLIENT_CRL_PATH`, restart only): a revoked client certificate fails the handshake in `required` and `optional` mode. A bad or missing file, or a CRL path without `tls_client_auth`, stops the start. No OCSP, no CRL reload (restart to reload). |
+| 0.30.0 | 0.30.2 | nothing | CI only. |
+| 0.30.x | 0.31.0 | **check** | Timestamp strings Commy writes end in `Z` instead of `+00:00`; both forms are read. **Check** anything of yours that parses those strings with a fixed format. |
+| 0.31.0 | 0.31.1 | nothing | |
+| 0.31.x | 0.32.0 | **back up the tenant databases**, then check logins | `auth-framework` moved from rc202 to rc341. One database written under rc202 (one admin user) was checked by hand under rc341: its API key, password and JWT still authenticate. **Other databases were not checked.** |
+| 0.32.0 | 0.33.0 | nothing | The server now logs why a tenant's authentication database failed to open (connect, migrate or initialize). The client is still told only "rejected". |
+| 0.33.0 | 0.34.0 | nothing documented; whether the hot reload of 0.27.3 still works under the new loading is **not checked** | The server binary reads start-up values from `configurant` (schema defaults, then file, then `COMMY_*` environment). The CHANGELOG says `Server::configure` and the hot reload read as before; it does not list a changed key. **Not classified beyond that line:** run the pre-upgrade check in step 2 against your file. Library callers: **Breaking** (`Settings::resolve`). |
+| 0.34.0 | 0.34.1, 0.34.2 | nothing | Dependency update and CI only. |
+| 0.34.2 | 0.34.3 | nothing | `auth-framework` rc368 refuses credentials for a subject with no account record. Commy's own path already did (tested on rc341 and rc368). |
+| 0.34.3 | 0.34.4 | nothing | New setting `auth_storage` (`COMMY_AUTH_STORAGE`): `sqlite` (default; what Commy always read) or `persistant-sqlite`. **The two formats are not interchangeable:** a tenant file of the other format is refused at login with a message that says so, never converted and never written to. To switch, migrate with `auth-framework`'s `persistant_migrate::migrate_sqlite_to_storage`, then change the setting. PostgreSQL and MySQL tenant stores are not offered. |
+| 0.34.4 | 0.34.6 | nothing | `auth-framework` rc376; `chrono` and `chrono-tz` leave the build; tests and docs. No behaviour change. |
+
+## If something refuses to start
+
+Read the first error line: since 0.29.1 it names the key. The settings, their environment variables and whether each needs a restart are
+in `commy.schema.toml`; `commy.example.toml` is a worked file (both at the root of the repository).
+
+## Reading trial (2026-12-18)
+
+A fresh agent (Sonnet, no repository access beyond this page and a sample 0.33.0 configuration with mTLS) was asked what to do to reach
+0.34.6. It found the right steps and changed no setting, which is the right answer for that file. Gaps it named, and what this page now
+does about each: where to get 0.34.6 and what Rust version matters (added "Getting 0.34.6"); no whole-range row for 0.33 to 0.34 (added the
+quick path); no rollback statement (added "Going back"); where `commy.example.toml` is (added); no way to check the version (stated as
+not documented, one thing marked not checked); whether hot reload survived the 0.34.0 configuration change (marked not checked). Not
+fixed: the pre-upgrade check in step 2 is a manual read of `commy.schema.toml`, there is no tool for it; and the file form of
+`auth_methods` (string or list) is shown only by `commy.example.toml`.
