@@ -21,6 +21,7 @@ rejection is in the audit log.
 | `COMMY_TLS_CERT_PATH` (`tls_cert_path`), `COMMY_TLS_KEY_PATH` (`tls_key_path`) | PEM certificate chain and key (PKCS#8, PKCS#1 or SEC1). Both are needed for WSS. | none |
 | `COMMY_STATE_DIR` (`state_dir`) | Durable state: service registry, grants, audit log. `off` keeps everything in memory. | `./commy_state` |
 | `COMMY_AUTH_DIR` (`auth_dir`) | Per-tenant authentication databases (`<tenant>.sqlite`) | `commy_state/auth` |
+| `COMMY_AUTH_STORAGE` (`auth_storage`) | Format of those databases: `sqlite` (auth-framework's own) or `persistant-sqlite` (a PersistAnt store). **The formats are not interchangeable**: a file of the other format is refused, never converted. Move a tenant with auth-framework's `persistant_migrate::migrate_sqlite_to_storage`, then change the setting. | `sqlite` |
 | `COMMY_AUTH_MASTER_SECRET` | **Required** unless development authentication is on: at least 32 bytes, environment only. Per-tenant JWT secrets are derived from it. | none, no default |
 | `COMMY_ALLOW_DEV_AUTH=1` | Accept any credential as administrator. Development only; environment only. | off |
 | `COMMY_MAX_SERVICE_SIZE` (`max_service_size`) | Largest service file a client may request, in bytes | 10 MiB |

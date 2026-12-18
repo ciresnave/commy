@@ -135,6 +135,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object",
+]
+
+[[package]]
 name = "argon2"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -260,6 +269,8 @@ dependencies = [
  "md-5",
  "parking_lot",
  "pasetors",
+ "persistant-kv",
+ "persistant-sqlx",
  "rand 0.10.4",
  "rcgen",
  "regex",
@@ -510,6 +521,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "capant"
+version = "0.1.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f33a097c5cf933fdd7560c5afaa2e3ab6843322ed09ac4ea086fd2030cd5364c"
+
+[[package]]
 name = "cc"
 version = "1.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -651,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "commy"
-version = "0.34.3"
+version = "0.34.4"
 dependencies = [
  "auth-framework",
  "commy-wire",
@@ -2328,6 +2345,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "oid-registry"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2541,6 +2567,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "persistant-blob"
+version = "0.18.40"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1a0c08099f1e6a4f64fbff5c793402fed05d9fd1f23afba879fb45dcba225e6"
+dependencies = [
+ "persistant-core",
+]
+
+[[package]]
+name = "persistant-core"
+version = "0.18.40"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f581038161ac6c48b69ecd691d8b36c462934ac9003ab00864d8684cbc7c466b"
+dependencies = [
+ "capant",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "persistant-kv"
+version = "0.18.40"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c1dbfc1bf317dbc51f497771f94a7ee815efd8a40066410548269ee79bfa3a1"
+dependencies = [
+ "persistant-blob",
+ "persistant-core",
+ "persistant-relational",
+ "tokio",
+ "unisql",
+]
+
+[[package]]
+name = "persistant-relational"
+version = "0.18.40"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a24599ac09d469fb6c0010d161a1b4c1c38187eb9cc65859056ff36d6fb2587c"
+dependencies = [
+ "persistant-core",
+ "unisql-core",
+]
+
+[[package]]
+name = "persistant-sqlx"
+version = "0.18.40"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a03d848d1c456f74879fafff1bc75a8a359883654ae9fa45d56cb60cff7d8ec"
+dependencies = [
+ "bytes",
+ "chrono",
+ "futures-core",
+ "persistant-core",
+ "persistant-relational",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2658,6 +2741,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
 ]
 
 [[package]]
@@ -2849,6 +2942,26 @@ dependencies = [
  "time",
  "x509-parser",
  "yasna",
+]
+
+[[package]]
+name = "recursive"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0786a43debb760f491b1bc0269fe5e84155353c67482b9e60d0cfb596054b43e"
+dependencies = [
+ "recursive-proc-macro-impl",
+ "stacker",
+]
+
+[[package]]
+name = "recursive-proc-macro-impl"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76009fbe0614077fc1a2ce255e3a1881a2e3a3527097d5dc6d8212c585e7e38b"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3488,6 +3601,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
+name = "sqlparser"
+version = "0.63.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3679862809bd1f92e563cf6fd820e28f39135303668001c10331d5027183e8b4"
+dependencies = [
+ "log",
+ "recursive",
+]
+
+[[package]]
 name = "sqlx"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3509,6 +3632,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cfg-if",
+ "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -3585,6 +3709,7 @@ dependencies = [
  "bitflags",
  "byteorder",
  "bytes",
+ "chrono",
  "crc",
  "digest 0.11.3",
  "dotenvy",
@@ -3613,6 +3738,7 @@ dependencies = [
  "base64 0.22.1",
  "bitflags",
  "byteorder",
+ "chrono",
  "crc",
  "dotenvy",
  "etcetera",
@@ -3646,6 +3772,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
  "atoi",
+ "chrono",
  "flume",
  "form_urlencoded",
  "futures-channel",
@@ -3669,6 +3796,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "stringprep"
@@ -4261,6 +4401,69 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unisql"
+version = "0.27.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b142d2dad157aed5951e12597ab0acbf82b6d06246665cc78ada56777553467"
+dependencies = [
+ "unisql-core",
+ "unisql-dialect-mysql",
+ "unisql-dialect-postgres",
+ "unisql-dialect-sqlite",
+ "unisql-sqlparser-adapter",
+]
+
+[[package]]
+name = "unisql-core"
+version = "0.27.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "977292cbb381bafcbeb72285410e0c1b39764b3da59663b342f334d3e5af7fc4"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "unisql-dialect-mysql"
+version = "0.27.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4a6e4159a6f9b8d61a19fd8fef6c83d1cf10aa151a21443e850726f3fa4bb4f"
+dependencies = [
+ "unisql-core",
+ "unisql-sqlparser-adapter",
+]
+
+[[package]]
+name = "unisql-dialect-postgres"
+version = "0.27.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abfff7a12e3bcbbd9e870d05540493ba13fc1a8a58aeeff8d7c59460a59d1055"
+dependencies = [
+ "unisql-core",
+ "unisql-sqlparser-adapter",
+]
+
+[[package]]
+name = "unisql-dialect-sqlite"
+version = "0.27.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3e6f6803a4d533654bdc7027a233d0dde3de0896644e2ad943db9ce613b50ac"
+dependencies = [
+ "unisql-core",
+ "unisql-sqlparser-adapter",
+]
+
+[[package]]
+name = "unisql-sqlparser-adapter"
+version = "0.27.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f86efc6052636f86e0d366e15b5f3f244680beb270395b7e6321903403ca3f7"
+dependencies = [
+ "sqlparser",
+ "unisql-core",
+]
 
 [[package]]
 name = "universal-hash"

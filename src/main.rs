@@ -119,8 +119,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let auth_dir = std::path::PathBuf::from(
             text("auth_dir").unwrap_or_else(|| "commy_state/auth".to_string()),
         );
+        let auth_storage = commy::server::framework_verifier::AuthStorageKind::parse(&set("auth_storage")).unwrap_or_else(|e| {
+            eprintln!("[Commy] cannot start: {e}");
+            std::process::exit(1);
+        });
         match commy::server::framework_verifier::FrameworkVerifier::from_env(&auth_dir) {
             Ok(v) => {
+                let v = v.with_storage(auth_storage);
+                println!("[Commy] Authentication store format: {}", set("auth_storage"));
                 println!("[Commy] Authentication: auth-framework, tenant databases in {}", auth_dir.display());
                 println!("[Commy] Accepted credential methods: {}", auth_methods.join(", "));
                 server_value = server_value.with_verifier(Arc::new(

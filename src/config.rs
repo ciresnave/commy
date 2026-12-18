@@ -34,6 +34,7 @@ pub const KEYS: &[&str] = &[
     "auth_methods",
     "state_dir",
     "auth_dir",
+    "auth_storage",
     "max_service_size",
     "drain_timeout_ms",
     "fill_timeout_ms",
