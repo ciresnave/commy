@@ -1,5 +1,7 @@
 # Upgrading Commy (for the operator)
 
+**Describes Commy 0.27.0 to 0.34.6 (`main` at baed262, 2026-12-18). crates.io has 0.34.0 as its newest release until the PM's next publish batch.**
+
 Built 2026-12-18 from `CHANGELOG.md` (0.27.0 to 0.34.6) and `commy.schema.toml`, not from memory. Where a release's entry does not
 say what an operator must do, this page says "not classified" and does not guess. "Library callers" (code that depends on the `commy`
 crate) are mentioned only where it changes what a server operator sees; their breaking changes are in the CHANGELOG.
@@ -15,7 +17,7 @@ Commy's own code. Before 0.34.6 the manifest declared none.
 ## Quick path: 0.33.x to 0.34.6
 
 Rows 0.33.0 to 0.34.6 below, in order. No setting changed its meaning and none is required. New and optional: `auth_storage` (0.34.4, default
-`sqlite`, which is what you already read). Do the two steps under "Before any upgrade". Then start the new server and check:
+`sqlite`, which is what you already read). Do the two steps under "Before any upgrade". In the configuration file a list setting is one string: `auth_methods = "api_key,jwt,mtls"` (as in your `COMMY_AUTH_METHODS`). Then start the new server and check:
 the first error line (it names the key), a login per credential method you use, and the log for "why a tenant's authentication database
 failed to open" (0.33.0). No version flag or health command is documented in this repository: read the version from the startup log or
 `Cargo.toml` of the build you installed (**not checked**: whether the startup log prints it).
