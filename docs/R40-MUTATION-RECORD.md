@@ -37,3 +37,19 @@ All tests are in the `tests` module of the file named. Pass C (same settings) re
 | 11 | `framework_verifier.rs:275` `&&` -> `\|\|` | same test |
 
 Pass B: every grant mutant was already caught. Pass C: the one survivor is the equivalent mutant above.
+
+## The rest of `src/persist.rs` (second run, 2026-12-18)
+
+Base: origin/main baed262 (0.34.6; `persist.rs` identical to 96ab68a except line numbers below). Settings: `--jobs=1`, `CARGO_BUILD_JOBS=2`, own target dir `C:/Projects/commy-wt-r40b-target`, `--file src/persist.rs --exclude-re 'Persistence::(append_grant_op|pending_grant_ops|compact_grants|load_grants|load_grant_ops)'` (the five grant functions were pass B above).
+
+Result: 99 tested in 2h: 76 caught, 8 missed, 15 unviable, 0 timeouts.
+
+| # | Mutant (line at baed262) | Killed by (in `src/persist.rs` tests) |
+|---|---|---|
+| 1 | 181 `PersistError` `Display::fmt` -> `Ok(Default::default())` | `a_persist_error_names_the_state_store` |
+| 2-4 | 261 `open_with_audit` pending count `seq_of(k) > t`: `>` -> `==`, `<`, `>=` | `a_reopened_store_counts_only_the_ops_after_the_snapshot_as_pending` (ops 0-4 on disk, snapshot through 1 written without removing the folded ops, reopen: exactly 3 pending; the four operators give 4, 1, 1 and the right 3) |
+| 5 | 435 `append_audit_tagged` `removed < 8` -> `<=` | `pruning_removes_at_most_eight_events_per_append` |
+| 6-7 | 440 `removed += 1` -> `-=`, `*=` (the counter never reaches 8, so the cap is lost) | same test |
+| 8 | 575 `check_audit_anchor` `seq < o` -> `<=` | **no test: equivalent.** That line runs only after `get_record` for `audit/<seq>` found nothing, so `seq` cannot be the oldest retained key `o`, which exists; `seq == o` is unreachable and `<` and `<=` give the same answer |
+
+Re-run on the changed code (branch `persist-seam`, `--re 'PersistError|open_with_audit|append_audit_tagged|check_audit_anchor|StateKv'`, `--jobs=1`, target dir `C:/Projects/commy-wt-seam-target`): 86 tested in 79 min: 68 caught, 1 missed (#8, `persist.rs:618`, equivalent), 17 unviable. The new `StateKv` wrapper's mutants were all caught or unviable.
