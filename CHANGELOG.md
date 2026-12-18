@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (dependency update; not breaking for deployments; the number is allocated at gate time)
+## 0.34.3 - 2026-12-17 (allocated by pm-assist; dependency update, not breaking for deployments)
 - **`auth-framework` 0.6.0-rc368 refuses credentials for a subject with no account record (its rc347; GHSA-742x-c9cx-9g4v). Commy's own credential path already did, so a deployment sees no change.** Measured: the test `a_jwt_for_a_subject_with_no_account_record_is_refused` (a correctly signed JWT for a subject nobody registered is rejected; one for a registered subject is accepted) passes on `auth-framework` rc341 and on rc368 alike. What changed is `AuthFramework::validate_token` and the session and introspection paths, which Commy's server does not use (its verifier calls `validate_access_jwt`, `validate_api_key` and the password login). Only code that calls `validate_token` itself, as Commy's own `auth` unit test did, must register the subject first.
 - Dependencies: `persistant` 0.21.0 to 0.30.2 (Commy uses only `persistant::Config`, `Faults` and `Persistence`, default features: nothing to change for library callers), `configurant` 0.14.1, `tokio-tungstenite` 0.30, `auth-framework` 0.6.0-rc368 (`role-system` 1.3.0 and `tokio-cron-scheduler` leave the lock). `chrono` stays in the tree through `auth-framework` until its rc371 is published (R34).
 - CI: the portfolio job is repinned to CodeRipper 0.52.4. Docs: R8 decision note (`docs/R8-DECISION-NOTE.md`); ROADMAP blockers for R14, R21, R28 and R34 updated.
