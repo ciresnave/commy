@@ -1522,4 +1522,23 @@ mod tests {
         assert_eq!(StateStorage::FsDurable.as_str(), "fs-durable");
         assert_eq!(StateStorage::Fs.as_str(), "fs");
     }
+
+    #[test]
+    fn holds_files_means_a_file_at_any_depth_and_nothing_else() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        assert!(!holds_files(&root.join("missing")).unwrap(), "no directory holds nothing");
+        std::fs::create_dir_all(root.join("a/b/c")).unwrap();
+        assert!(!holds_files(&root.join("a")).unwrap(), "empty directories hold nothing");
+        std::fs::write(root.join("a/b/c/f"), b"x").unwrap();
+        assert!(holds_files(&root.join("a")).unwrap(), "a file three levels down counts");
+        std::fs::write(root.join("top"), b"x").unwrap();
+        std::fs::create_dir(root.join("only-top")).unwrap();
+        std::fs::write(root.join("only-top/f"), b"x").unwrap();
+        assert!(holds_files(&root.join("only-top")).unwrap(), "a file directly inside counts");
+        assert!(
+            holds_files(&root.join("top")).is_err(),
+            "a path that is a file, not a directory, is an error and not an empty answer"
+        );
+    }
 }

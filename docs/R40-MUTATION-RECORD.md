@@ -53,3 +53,16 @@ Result: 99 tested in 2h: 76 caught, 8 missed, 15 unviable, 0 timeouts.
 | 8 | 575 `check_audit_anchor` `seq < o` -> `<=` | **no test: equivalent.** That line runs only after `get_record` for `audit/<seq>` found nothing, so `seq` cannot be the oldest retained key `o`, which exists; `seq == o` is unreachable and `<` and `<=` give the same answer |
 
 Re-run on the changed code (branch `persist-seam`, `--re 'PersistError|open_with_audit|append_audit_tagged|check_audit_anchor|StateKv'`, `--jobs=1`, target dir `C:/Projects/commy-wt-seam-target`): 86 tested in 79 min: 68 caught, 1 missed (#8, `persist.rs:618`, equivalent), 17 unviable. The new `StateKv` wrapper's mutants were all caught or unviable.
+
+## The `state_storage` code (persistant B step 2, 2026-12-18)
+
+Base: `persistant-b-step2` at 01f098e on origin/main e705cf7 (persistant 0.30.21 from crates.io). Settings: `--jobs=1`, `CARGO_BUILD_JOBS=2`, own target dir `C:/Projects/commy-wt-pb2-mut-target`, `--file src/persist.rs --re 'StateStorage|holds_files|check_layout|StateKv|registry_needs|open_storage|from_stores'`. Baseline built in 287s and passed.
+
+Result: 39 tested in 49m: 31 caught, 2 missed, 6 unviable, 0 timeouts. The six unviable ones (`Default` is not implemented for the type) are `registry_needs`, `StateKv::open`, `open_durable`, `get_record`, `open_storage` and `from_stores` returning a default value.
+
+| # | Mutant (line at 01f098e) | Killed by |
+|---|---|---|
+| 1 | 244 `holds_files`: match guard `e.kind() == NotFound` -> `true` (any read error became "no files") | `holds_files_means_a_file_at_any_depth_and_nothing_else` (a path that is a file is an error) |
+| 2 | 250 `holds_files`: delete `!` in `!ft.is_dir() \|\| holds_files(..)` (an empty subdirectory counted as data) | same test (empty nested directories hold nothing) |
+
+Both survivors were in the layout check and are now killed by one test; re-run with `--re holds_files` (same settings, output `out2`): 7 tested in 13m, 7 caught, 0 missed.
