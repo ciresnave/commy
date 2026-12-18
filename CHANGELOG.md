@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.9 - 2026-12-18 (allocated by pm-assist; additive setting and dependency update, not breaking)
+
+- **Added:** a `state_storage` setting, `fs` or `fs-durable`, for the registry-backed state files; a layout the chosen mode cannot use is refused at start with a named error.
+- **Dependencies:** `persistant` 0.30.21.
+- **Docs:** UPGRADING step 2 gets a scratch-start recipe; ROADMAP R42.
+
 ## 0.34.8 - 2026-12-18 (allocated by pm-assist; docs, MSRV metadata and a parked dispatch-only workflow, not breaking)
 
 - **Docs:** an operator UPGRADING page (0.27.0 to 0.34.6); ROADMAP rows R41 and R42.
