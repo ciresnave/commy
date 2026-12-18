@@ -5,7 +5,8 @@
     license      = "MIT"
     name         = "commy"
     repository   = "https://github.com/ciresnave/commy"
-    version      = "0.34.7"
+    rust-version = "1.95"
+    version      = "0.34.8"
 
 [features]
     # The cluster code (src/clustering.rs, src/server/clustering) is experimental and not used by the server.

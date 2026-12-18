@@ -1,0 +1,49 @@
+# R14: run the R9 second-account test (tests/windows_second_account.rs) on a self-hosted Windows runner.
+#
+# PARKED. This job cannot run live yet, and nothing here is a decision:
+#   * `workflow_dispatch` only. AntSpawn does not allow `pull_request` (CireSnave's ruling: the first live job runs
+#     only on antspawn-proof), so there is no push or pull_request trigger to add by accident.
+#   * UNDECIDED (antspawn row 30): the runner labels. AntSpawn has no live labels; its design/proof files use
+#     [self-hosted, windows, antspawn-s1|antspawn-s2|antspawn-vm] and docs/ADAPTER-GITHUB.md says
+#     [self-hosted, antspawn, <launcher>]. The label below is a placeholder that no runner carries, so a dispatch
+#     queues and never runs; replace it when row 30 is decided. Do not guess one.
+#   * UNDECIDED (antspawn rows 10/11): when live runs are allowed.
+#   * UNDECIDED (antspawn): who builds spawn.exe and spawn-probe.exe on the runner. Nothing in AntSpawn documents it,
+#     so the two paths below are placeholders; `cargo test` prints UNVERIFIED and passes without them, which is why
+#     the "must be verified" step fails the job if it sees that word. A green run here means the ACL was checked.
+#   * UNDECIDED (antspawn): timeout and concurrency limits. Windows Sandbox runs one VM at a time (measured 2026-10-29);
+#     the timeout below is a guess and the concurrency group serialises runs of this job.
+# Never #[ignore] the test (portfolio rule); it stays in the normal suite and is green-without-ACL on GitHub's runners.
+name: windows-second-account
+on: workflow_dispatch
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-second-account
+  cancel-in-progress: false
+
+jobs:
+  r9-acl:
+    runs-on: [self-hosted, windows, UNDECIDED-antspawn-row-30]
+    timeout-minutes: 30
+    env:
+      # UNDECIDED (antspawn): placeholders, see the header.
+      COMMY_R9_SPAWN: C:\UNDECIDED\spawn.exe
+      COMMY_R9_PROBE: C:\UNDECIDED\spawn-probe.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - name: R9 second-account ACL test (the job fails if the test reports UNVERIFIED)
+        shell: pwsh
+        run: |
+          $out = cargo test --locked --test windows_second_account -- --nocapture 2>&1 | Out-String
+          $out
+          if ($LASTEXITCODE -ne 0) { throw "the R9 test failed" }
+          if ($out -match 'UNVERIFIED') { throw "the R9 test did not check the ACL (UNVERIFIED): a green run would say nothing" }
+          if ($out -notmatch 'test result: ok\. [1-9]') { throw "no test ran: a pass of zero tests says nothing" }
