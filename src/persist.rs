@@ -2233,6 +2233,40 @@ mod tests {
     }
 
     #[test]
+    fn a_source_from_before_the_lock_file_is_read_and_either_store_alone_is_enough() {
+        // A directory written before the lock file existed has none, and is not "in use".
+        let (_root, from, to) = two_dirs();
+        std::fs::remove_file(from.join(LOCK_FILE)).unwrap();
+        assert!(!DirLock::held(&from).unwrap());
+        let r = migrate_state(&from, &to, false).unwrap();
+        assert_eq!(r.records, 8);
+        // each record is more than a byte of JSON, so the byte count is of the records themselves
+        assert!(r.bytes > r.records * 20, "{} bytes for {} records", r.bytes, r.records);
+        // state without any audit events, and audit events without any state, both migrate
+        let root = tempfile::tempdir().unwrap();
+        let (only_state, only_audit) = (root.path().join("s"), root.path().join("a"));
+        Persistence::open(&only_state).unwrap().put_service("a", &row(1)).unwrap();
+        Persistence::open(&only_audit).unwrap().append_audit("one").unwrap();
+        for from in [&only_state, &only_audit] {
+            let to = root.path().join(format!("{}-new", from.file_name().unwrap().to_string_lossy()));
+            assert_eq!(migrate_state(from, &to, true).unwrap().records, 1, "{}", from.display());
+        }
+    }
+
+    #[test]
+    fn a_second_snapshot_key_is_a_stranger_and_stops_the_migration() {
+        let (_r, from, to) = two_dirs();
+        {
+            let p = Persistence::open(&from).unwrap();
+            p.store.put_record(&format!("{SNAPSHOT_KEY}-old"), &GrantSnapshot { through: 0, rows: vec![] }).unwrap();
+        }
+        let e = migrate_state(&from, &to, true).unwrap_err();
+        assert_eq!(e.failure, MigrateFailure::SourceUnreadable);
+        assert!(e.message.contains("-old"), "{e}");
+        assert!(!to.exists());
+    }
+
+    #[test]
     fn the_command_line_names_its_mistakes_and_defaults_the_target_next_to_the_source() {
         assert_eq!(cli(&[]).0, 2);
         let (c, _, e) = cli(&["--from", "x", "--frobnicate"]);
