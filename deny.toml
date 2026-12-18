@@ -29,6 +29,8 @@ allow = [
 # MPL-2.0 (file-level copyleft, unmodified use) for this one crate only: option-ext, read from `cargo deny check licenses` 2026-11-29.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
+    # Apache-2.0 with the LLVM exception (a more permissive Apache-2.0), a build dependency of psm via unisql-sqlparser-adapter, which the `persistant-storage` feature of auth-framework brings in; read from `cargo deny check licenses` 2026-12-18.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
 ]
 
 [bans]
