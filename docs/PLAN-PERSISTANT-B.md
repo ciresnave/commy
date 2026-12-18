@@ -44,5 +44,5 @@ A one-shot subcommand reads the old layout with `Store`, writes the registry lay
 ## Decisions (pm-ants, cluster PM, 2026-12-18)
 
 1. The default stays `fs`; existing data directories open unchanged. `fs-durable` is **opt-in** until the migration exists, because otherwise an upgrade would open users' state under a different layout. Changing the default afterwards is a separate decision pm-ants takes to the PM.
-2. Ask PersistAnt for blocking `put_record` / `get_record` on `blocking::registry::KvHandle` (asked 2026-12-18, shape in the ASK); a private runtime inside Commy is not preferred. If PersistAnt says no, bring the reason and decide then.
+2. (Answered yes, 2026-12-18, built on persistant's `lane/blocking-records`, not yet merged or published: `KvHandle::put_record<R: Record>(&self, key, ttl: Option<Duration>, &R) -> Result<(), RecordError>` and `get_record<R: Record + Send + 'static>(&self, key) -> Result<Option<R>, RecordError>`; commy passes `ttl = None`. Use it once published to crates.io; no path or git dependency.) Ask PersistAnt for blocking `put_record` / `get_record` on `blocking::registry::KvHandle` (asked 2026-12-18, shape in the ASK); a private runtime inside Commy is not preferred. If PersistAnt says no, bring the reason and decide then.
 3. Slice first, migration second. The layout-mismatch refusal names the setting and what to do.
