@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.5 - 2026-12-18 (allocated by pm-assist; tests and docs only, not breaking)
+
+- R40 mutation pass: new tests for the mutants the first cargo-mutants run missed, and the record in docs/R40-MUTATION-RECORD.md. No behaviour change.
+
 ## 0.34.4 - 2026-12-18 (allocated by pm-assist; additive setting, existing deployments unchanged, not breaking)
 - **`auth_storage` (R21 slice S1): the format of the per-tenant authentication databases is a setting.** `sqlite` (the default, `COMMY_AUTH_STORAGE`) is what Commy has always read, so an existing deployment changes nothing. `persistant-sqlite` reads a tenant file written by `auth-framework`'s `PersistantStorage` (a PersistAnt store; the `persistant-storage` feature of `auth-framework`, now on). **The two formats are not interchangeable:** a file of the other format is refused with a message that says so (the migration is `auth-framework`'s `persistant_migrate::migrate_sqlite_to_storage`), it is never converted or written to on open, and the client is rejected like any other bad credential. Checked by seven tests in `framework_verifier` (default is `sqlite`; an existing file works with no setting; a PersistAnt file works under `persistant-sqlite`; each format refuses the other's file and leaves it unchanged; a corrupt file is rejected under both; a missing file is rejected and nothing is created). A store that fails after it has opened (every table dropped by another connection) is also checked: the same key that worked is then rejected, under both formats. PostgreSQL and MySQL for the tenant store are deferred (ROADMAP R21-S2).
 
