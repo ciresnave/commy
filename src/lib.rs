@@ -473,6 +473,16 @@ impl Server {
         self.use_persistence(persist::Persistence::open(dir)?)
     }
 
+    /// As [`Server::enable_persistence`] on the backend `storage` names (`state_storage`; the default
+    /// `fs` is what `enable_persistence` uses). A directory holding the other layout is refused.
+    pub fn enable_persistence_with(
+        &mut self,
+        dir: &std::path::Path,
+        storage: persist::StateStorage,
+    ) -> Result<StateReport, persist::PersistError> {
+        self.use_persistence(persist::Persistence::open_storage(dir, storage)?)
+    }
+
     /// As [`Server::enable_persistence`] on a store you opened (tests use memory and fault fakes).
     pub fn use_persistence(&mut self, p: persist::Persistence) -> Result<StateReport, persist::PersistError> {
         let mut report = StateReport::default();

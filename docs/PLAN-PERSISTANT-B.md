@@ -21,6 +21,8 @@ The default is `fs`, so a directory written by 0.34.x opens exactly as today. No
 
 **The two layouts are not shared** (PersistAnt ROADMAP row 70: "`Store` and the registry's `fs` lay keys out differently, so a directory is not shared"). If an operator sets `fs-durable` over a directory holding `Store`-layout data, the registry would open an empty store and the server would start having silently forgotten every service id and grant. So, as R21 did for `auth_storage`: **detect and refuse**. At open, read which layout the directory holds (the registry keeps its files under the reserved `kv/` / `kvx/` names; `Store` writes `data/`; the exact markers are **not checked**: measure them on a throwaway directory first), and refuse with an error naming both the setting and the migration step. A fresh, empty directory opens under either value.
 
+**As built (step 2):** the registry layout lives in its own directories, `state-kv` and `audit-kv`, beside `data` and `audit`, so the check is not a guess at the registry's internal file names: a start with `fs-durable` is refused when `data` or `audit` holds any file, and a start with `fs` is refused when `state-kv` or `audit-kv` does (`check_layout`, tests in `persist.rs`). An empty or never-written directory opens under either value.
+
 ## Migration (a separate, explicit step; not in the first slice)
 
 A one-shot subcommand reads the old layout with `Store`, writes the registry layout, reads every record back and compares counts and bytes (services, grant ops, snapshot, audit events and the audit chain head hash), and leaves the old directory untouched. Switching `state_storage` is then a second, visible act. Not built until the first slice is merged and pm-ants agrees the order.

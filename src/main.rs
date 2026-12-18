@@ -94,7 +94,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("off") => println!("[Commy] COMMY_STATE_DIR=off: services and grants are NOT persisted"),
         other => {
             let dir = std::path::PathBuf::from(other.unwrap_or("commy_state"));
-            match server_value.enable_persistence(&dir) {
+            let state_storage = commy::persist::StateStorage::parse(&set("state_storage")).unwrap_or_else(|e| {
+                eprintln!("[Commy] cannot start: {e}");
+                std::process::exit(1);
+            });
+            println!("[Commy] State storage: {}", state_storage.as_str());
+            match server_value.enable_persistence_with(&dir, state_storage) {
                 Ok(r) => println!(
                     "[Commy] State in {}: {} service(s) loaded ({} skipped, file missing), {} grant change(s) replayed ({} skipped)",
                     dir.display(),

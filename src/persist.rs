@@ -18,7 +18,11 @@
 //! Writes go through before the change takes effect and a failed write refuses the change (fail
 //! closed): a revoke that cannot be recorded must not be applied, or a restart would give the access back.
 
+use persistant::blocking::registry::KvHandle;
 use persistant::blocking::Store;
+use persistant::blocking::registry;
+use persistant::capability::{CapabilityId, choose::Durability, provider::ProviderNeeds};
+use persistant::registry::{Endpoint, OpenOptions};
 use persistant::{Config, Need, Needs, Record};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
@@ -198,30 +202,139 @@ impl std::fmt::Display for KvError {
     }
 }
 
+/// Where the state lives (`state_storage`): `fs` is the `persistant` `Store` layout every earlier version
+/// wrote (the default, so an existing data directory opens unchanged); `fs-durable` is PersistAnt's
+/// registry backend of that name, whose writes are flushed to stable storage before they are
+/// acknowledged. The two lay their files out differently, so a directory holds one or the other and a
+/// start that finds the other is refused, never converted (docs/PLAN-PERSISTANT-B.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StateStorage {
+    #[default]
+    Fs,
+    FsDurable,
+}
+
+impl StateStorage {
+    /// Parse the `state_storage` setting: `fs` or `fs-durable`.
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "fs" => Ok(StateStorage::Fs),
+            "fs-durable" => Ok(StateStorage::FsDurable),
+            other => Err(format!("state_storage: `{other}` is not fs or fs-durable")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StateStorage::Fs => "fs",
+            StateStorage::FsDurable => "fs-durable",
+        }
+    }
+}
+
+/// The directories the `fs-durable` layout uses under the state directory (the `fs` layout uses `data`
+/// and `audit`, with `data-tmp` and `audit-tmp` as scratch).
+const DURABLE_STATE: &str = "state-kv";
+const DURABLE_AUDIT: &str = "audit-kv";
+
+/// Does `dir` hold any file at any depth? (An empty tree, or none, holds no data.)
+fn holds_files(dir: &Path) -> Result<bool, PersistError> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(err(format!("{}: {e}", dir.display()))),
+    };
+    for entry in rd {
+        let entry = entry.map_err(err)?;
+        let ft = entry.file_type().map_err(err)?;
+        if !ft.is_dir() || holds_files(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Refuse a state directory that holds the other layout than `storage` asks for. Nothing is converted.
+fn check_layout(dir: &Path, storage: StateStorage) -> Result<(), PersistError> {
+    let old = holds_files(&dir.join("data"))? || holds_files(&dir.join("audit"))?;
+    let durable = holds_files(&dir.join(DURABLE_STATE))? || holds_files(&dir.join(DURABLE_AUDIT))?;
+    match storage {
+        StateStorage::FsDurable if old => Err(PersistError(format!(
+            "{} holds state written with state_storage = fs (`data` and `audit`); state_storage = fs-durable would open it empty and forget every service and grant. Set state_storage = fs to keep it, or start from an empty state_dir (nothing is converted on open)",
+            dir.display()
+        ))),
+        StateStorage::Fs if durable => Err(PersistError(format!(
+            "{} holds state written with state_storage = fs-durable (`{DURABLE_STATE}` and `{DURABLE_AUDIT}`); state_storage = fs would open it empty and forget every service and grant. Set state_storage = fs-durable to keep it (nothing is converted on open)",
+            dir.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// The few operations `Persistence` needs from a key-value store: typed records by key, delete, and the
-/// keys under a prefix in ascending order. Everything else in this file goes through it, so a second
-/// backend (PersistAnt's registry, `state_storage = fs-durable`; docs/PLAN-PERSISTANT-B.md) is one more
-/// implementation and not a change to the grant, service or audit logic. Today there is one: the
-/// `persistant` `Store` on the backend named by [`Config`].
+/// keys under a prefix in ascending order. Everything else in this file goes through it, so the grant,
+/// service and audit logic is the same on both backends: the `persistant` `Store` on the backend named
+/// by [`Config`] (`state_storage = fs`), or PersistAnt's registry handle (`fs-durable`; memory in tests).
 struct StateKv {
-    store: Store,
+    backend: Backend,
+}
+
+enum Backend {
+    Store(Store),
+    Registry(KvHandle),
+}
+
+fn registry_needs(min: Durability) -> ProviderNeeds {
+    let ids = ["kv.get", "kv.put", "kv.delete", "kv.ordered_scan"]
+        .map(|s| CapabilityId::new(s).expect("a fixed capability id"));
+    ProviderNeeds::new(ids.to_vec(), min)
 }
 
 impl StateKv {
     fn open(config: Config) -> Result<Self, PersistError> {
-        Ok(StateKv { store: Store::open(config, needs()).map_err(err)? })
+        Ok(StateKv { backend: Backend::Store(Store::open(config, needs()).map_err(err)?) })
     }
 
-    fn get_record<R: Record>(&self, key: &str) -> Result<Option<R>, KvError> {
-        self.store.get_record::<R>(key).map_err(|e| KvError(e.to_string()))
+    /// The registry's `fs-durable` on `root` (created private), needing `Durability::Machine`.
+    fn open_durable(root: &Path) -> Result<Self, PersistError> {
+        crate::private_dir::create_secret(root).map_err(err)?;
+        let h = registry::open_named_with(
+            "fs-durable",
+            &Endpoint::Path(root.to_path_buf()),
+            &registry_needs(Durability::Machine),
+            &OpenOptions::new().with_owner_only(),
+        )
+        .map_err(err)?;
+        Ok(StateKv { backend: Backend::Registry(h) })
+    }
+
+    /// The registry's `memory` provider (tests run the same logic over it).
+    #[cfg(test)]
+    fn open_registry_memory() -> Result<Self, PersistError> {
+        let h = registry::open_named("memory", &Endpoint::None, &registry_needs(Durability::Volatile))
+            .map_err(err)?;
+        Ok(StateKv { backend: Backend::Registry(h) })
+    }
+
+    fn get_record<R: Record + Send + 'static>(&self, key: &str) -> Result<Option<R>, KvError> {
+        match &self.backend {
+            Backend::Store(s) => s.get_record::<R>(key).map_err(|e| KvError(e.to_string())),
+            Backend::Registry(h) => h.get_record::<R>(key).map_err(|e| KvError(e.to_string())),
+        }
     }
 
     fn put_record<R: Record>(&self, key: &str, record: &R) -> Result<(), KvError> {
-        self.store.put_record(key, record).map_err(|e| KvError(e.to_string()))
+        match &self.backend {
+            Backend::Store(s) => s.put_record(key, record).map_err(|e| KvError(e.to_string())),
+            Backend::Registry(h) => h.put_record(key, None, record).map_err(|e| KvError(e.to_string())),
+        }
     }
 
     fn delete(&self, key: &str) -> Result<(), KvError> {
-        self.store.delete(key).map(|_| ()).map_err(|e| KvError(e.to_string()))
+        match &self.backend {
+            Backend::Store(s) => s.delete(key).map(|_| ()).map_err(|e| KvError(e.to_string())),
+            Backend::Registry(h) => h.delete(key).map_err(|e| KvError(e.to_string())),
+        }
     }
 
     /// Every key under `prefix`, ascending.
@@ -229,12 +342,22 @@ impl StateKv {
         let mut out = Vec::new();
         let mut after: Option<String> = None;
         loop {
-            let page = self
-                .store
-                .list(prefix, after.as_deref(), NonZeroUsize::new(PAGE).unwrap())
-                .map_err(|e| KvError(e.to_string()))?;
-            out.extend(page.entries.iter().map(|e| e.key.clone()));
-            match page.next {
+            let (keys, next) = match &self.backend {
+                Backend::Store(s) => {
+                    let page = s
+                        .list(prefix, after.as_deref(), NonZeroUsize::new(PAGE).unwrap())
+                        .map_err(|e| KvError(e.to_string()))?;
+                    (page.entries.iter().map(|e| e.key.clone()).collect::<Vec<_>>(), page.next)
+                }
+                Backend::Registry(h) => {
+                    let page = h
+                        .ordered_scan(prefix, after.as_deref(), PAGE)
+                        .map_err(|e| KvError(e.to_string()))?;
+                    (page.keys, page.next)
+                }
+            };
+            out.extend(keys);
+            match next {
                 Some(c) => after = Some(c),
                 None => break,
             }
@@ -275,7 +398,19 @@ impl Persistence {
     /// Open (creating it if need be) the state under `dir`. The directory is private to the server
     /// and administrators: it holds the access decisions.
     pub fn open(dir: &Path) -> Result<Self, PersistError> {
+        Self::open_storage(dir, StateStorage::Fs)
+    }
+
+    /// As [`Persistence::open`] with the backend `storage` names (`state_storage`). A directory that
+    /// holds the other layout is refused, naming the setting; nothing is converted.
+    pub fn open_storage(dir: &Path, storage: StateStorage) -> Result<Self, PersistError> {
         crate::private_dir::create_secret(dir).map_err(err)?;
+        check_layout(dir, storage)?;
+        if storage == StateStorage::FsDurable {
+            let state = StateKv::open_durable(&dir.join(DURABLE_STATE))?;
+            let audit = StateKv::open_durable(&dir.join(DURABLE_AUDIT))?;
+            return Self::from_stores(state, audit);
+        }
         let fs = |name: &str| -> Result<Config, PersistError> {
             let root: PathBuf = dir.join(name);
             let scratch: PathBuf = dir.join(format!("{name}-tmp"));
@@ -297,8 +432,10 @@ impl Persistence {
 
     /// Open with different backends for the state and the audit log.
     pub fn open_with_audit(state: Config, audit: Config) -> Result<Self, PersistError> {
-        let store = StateKv::open(state)?;
-        let audit_store = StateKv::open(audit)?;
+        Self::from_stores(StateKv::open(state)?, StateKv::open(audit)?)
+    }
+
+    fn from_stores(store: StateKv, audit_store: StateKv) -> Result<Self, PersistError> {
         let this = Persistence {
             store,
             audit_store,
@@ -1257,5 +1394,132 @@ mod tests {
         assert!(p.append_grant_op(&op("lost-too")).is_err());
         let clients: Vec<_> = p.load_grant_ops().unwrap().into_iter().map(|o| o.client).collect();
         assert_eq!(clients, ["kept"], "a failed append leaves nothing behind");
+    }
+
+    // ---- state_storage: the registry backend (docs/PLAN-PERSISTANT-B.md) -------------------------
+
+    fn registry_memory() -> Persistence {
+        Persistence::from_stores(
+            StateKv::open_registry_memory().unwrap(),
+            StateKv::open_registry_memory().unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// Services, grants (append, compact, reload) and the audit chain, the same steps on either backend.
+    fn exercise(p: &Persistence) {
+        p.put_service("a", &row(1)).unwrap();
+        p.put_service("b", &row(2)).unwrap();
+        p.delete_service("b", "t", "svc2").unwrap();
+        assert_eq!(p.load_services().unwrap(), vec![("a".to_string(), row(1))]);
+        for c in ["c1", "c2", "c3"] {
+            p.append_grant_op(&op(c)).unwrap();
+        }
+        let clients: Vec<_> = p.load_grant_ops().unwrap().into_iter().map(|o| o.client).collect();
+        assert_eq!(clients, ["c1", "c2", "c3"], "operations come back in order");
+        assert_eq!(p.append_audit("one").unwrap(), 0);
+        assert_eq!(p.append_audit("two").unwrap(), 1);
+        let lines: Vec<_> = p.load_audit(None, 100).unwrap().into_iter().map(|(_, e)| e.line).collect();
+        assert_eq!(lines, ["one", "two"]);
+        assert!(p.verify_audit().unwrap().first_bad.is_none(), "the hash chain verifies");
+    }
+
+    #[test]
+    fn the_registry_backend_stores_services_grants_and_the_audit_chain_like_the_store() {
+        exercise(&registry_memory());
+        exercise(&Persistence::open_with(Config::Memory).unwrap());
+    }
+
+    #[test]
+    fn a_listing_longer_than_one_page_comes_back_whole_and_in_order_on_the_registry() {
+        let p = registry_memory();
+        let n = PAGE + 44;
+        for i in 0..n {
+            p.append_grant_op(&op(&format!("c{i}"))).unwrap();
+        }
+        let ops = p.load_grant_ops().unwrap();
+        assert_eq!(ops.len(), n);
+        assert_eq!(ops[0].client, "c0");
+        assert_eq!(ops[n - 1].client, format!("c{}", n - 1));
+    }
+
+    #[test]
+    fn fs_durable_state_survives_a_reopen_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let p = Persistence::open_storage(dir.path(), StateStorage::FsDurable).unwrap();
+            exercise(&p);
+        }
+        assert!(dir.path().join(DURABLE_STATE).is_dir() && dir.path().join(DURABLE_AUDIT).is_dir());
+        assert!(!holds_files(&dir.path().join("data")).unwrap(), "the fs layout is not touched");
+        let p = Persistence::open_storage(dir.path(), StateStorage::FsDurable).unwrap();
+        assert_eq!(p.load_services().unwrap().len(), 1);
+        assert_eq!(p.load_grant_ops().unwrap().len(), 3);
+        assert_eq!(p.append_grant_op(&op("c4")).unwrap(), 3, "the sequence continues after the reopen");
+        assert_eq!(p.append_audit("three").unwrap(), 2);
+        assert!(p.verify_audit().unwrap().first_bad.is_none());
+    }
+
+    #[test]
+    fn a_directory_holding_the_other_layout_is_refused_naming_the_setting() {
+        // written with fs, opened as fs-durable
+        let dir = tempfile::tempdir().unwrap();
+        Persistence::open(dir.path()).unwrap().put_service("a", &row(1)).unwrap();
+        let e = Persistence::open_storage(dir.path(), StateStorage::FsDurable).err().expect("refused");
+        assert!(e.0.contains("state_storage = fs-durable") && e.0.contains("state_storage = fs"), "{e}");
+        assert_eq!(
+            Persistence::open(dir.path()).unwrap().load_services().unwrap().len(),
+            1,
+            "the refusal changed nothing"
+        );
+        // written with fs-durable, opened as fs
+        let dir = tempfile::tempdir().unwrap();
+        Persistence::open_storage(dir.path(), StateStorage::FsDurable)
+            .unwrap()
+            .put_service("a", &row(1))
+            .unwrap();
+        let e = Persistence::open(dir.path()).err().expect("refused");
+        assert!(e.0.contains("state_storage = fs-durable") && e.0.contains("forget every service"), "{e}");
+        assert_eq!(
+            Persistence::open_storage(dir.path(), StateStorage::FsDurable).unwrap().load_services().unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_empty_or_never_written_directory_opens_under_either_value() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Persistence::open(dir.path()).unwrap()); // creates the fs directories, writes nothing
+        drop(Persistence::open_storage(dir.path(), StateStorage::FsDurable).unwrap());
+        let fresh = tempfile::tempdir().unwrap();
+        drop(Persistence::open_storage(fresh.path(), StateStorage::FsDurable).unwrap());
+        drop(Persistence::open(fresh.path()).unwrap());
+    }
+
+    #[test]
+    fn a_write_the_durable_backend_cannot_make_refuses_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Persistence::open_storage(dir.path(), StateStorage::FsDurable).unwrap();
+        p.put_service("a", &row(1)).unwrap();
+        p.append_grant_op(&op("kept")).unwrap();
+        // The state directory stops being a directory: every write now fails.
+        let root = dir.path().join(DURABLE_STATE);
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::write(&root, b"not a directory").unwrap();
+        assert!(p.put_service("b", &row(2)).is_err());
+        assert!(p.append_grant_op(&op("lost")).is_err());
+        assert!(p.delete_service("a", "t", "svc1").is_err());
+    }
+
+    #[test]
+    fn state_storage_parses_the_two_words_and_refuses_anything_else() {
+        assert_eq!(StateStorage::parse("fs").unwrap(), StateStorage::Fs);
+        assert_eq!(StateStorage::parse("fs-durable").unwrap(), StateStorage::FsDurable);
+        assert_eq!(StateStorage::default(), StateStorage::Fs, "the default is today's layout");
+        for bad in ["", "FS", "durable", "sqlite", "fs durable"] {
+            assert!(StateStorage::parse(bad).unwrap_err().contains(bad), "{bad:?}");
+        }
+        assert_eq!(StateStorage::FsDurable.as_str(), "fs-durable");
+        assert_eq!(StateStorage::Fs.as_str(), "fs");
     }
 }
