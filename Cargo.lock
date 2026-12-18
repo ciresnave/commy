@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "commy"
-version = "0.34.6"
+version = "0.34.7"
 dependencies = [
  "auth-framework",
  "commy-wire",

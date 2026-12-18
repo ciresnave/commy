@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.7 - 2026-12-18 (allocated by pm-assist; internal seam, tests and docs, not breaking)
+
+- Internal: `persist.rs` keeps its state behind a `StateKv` seam (no behaviour change); tests for the remaining R40 mutants; a design note for durable state on the registry.
+
 ## 0.34.6 - 2026-12-18 (allocated by pm-assist; dependency update, not breaking)
 
 - **Dependencies:** `auth-framework` 0.6.0-rc376 (current release). `chrono` and `chrono-tz` are no longer in `Cargo.lock`, so `deny.toml` carries no advisory ignores. No behaviour change.
