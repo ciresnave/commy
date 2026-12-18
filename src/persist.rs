@@ -188,13 +188,69 @@ fn err<E: std::fmt::Display>(e: E) -> PersistError {
     PersistError(e.to_string())
 }
 
+/// A failure of the key-value layer under [`Persistence`]; the text is the backend's own.
+#[derive(Debug)]
+struct KvError(String);
+
+impl std::fmt::Display for KvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The few operations `Persistence` needs from a key-value store: typed records by key, delete, and the
+/// keys under a prefix in ascending order. Everything else in this file goes through it, so a second
+/// backend (PersistAnt's registry, `state_storage = fs-durable`; docs/PLAN-PERSISTANT-B.md) is one more
+/// implementation and not a change to the grant, service or audit logic. Today there is one: the
+/// `persistant` `Store` on the backend named by [`Config`].
+struct StateKv {
+    store: Store,
+}
+
+impl StateKv {
+    fn open(config: Config) -> Result<Self, PersistError> {
+        Ok(StateKv { store: Store::open(config, needs()).map_err(err)? })
+    }
+
+    fn get_record<R: Record>(&self, key: &str) -> Result<Option<R>, KvError> {
+        self.store.get_record::<R>(key).map_err(|e| KvError(e.to_string()))
+    }
+
+    fn put_record<R: Record>(&self, key: &str, record: &R) -> Result<(), KvError> {
+        self.store.put_record(key, record).map_err(|e| KvError(e.to_string()))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), KvError> {
+        self.store.delete(key).map(|_| ()).map_err(|e| KvError(e.to_string()))
+    }
+
+    /// Every key under `prefix`, ascending.
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, KvError> {
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let page = self
+                .store
+                .list(prefix, after.as_deref(), NonZeroUsize::new(PAGE).unwrap())
+                .map_err(|e| KvError(e.to_string()))?;
+            out.extend(page.entries.iter().map(|e| e.key.clone()));
+            match page.next {
+                Some(c) => after = Some(c),
+                None => break,
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+}
+
 /// The state store.
 pub struct Persistence {
-    store: Store,
+    store: StateKv,
     /// The audit log has a store of its own (its own directory on disk), so it can be kept,
     /// rotated, shipped or made append-only separately from the state, and so a failure of one
     /// does not take the other down.
-    audit_store: Store,
+    audit_store: StateKv,
     next_seq: Mutex<u64>,
     /// Operations stored after the snapshot (what compaction would fold).
     pending_ops: std::sync::atomic::AtomicU64,
@@ -241,8 +297,8 @@ impl Persistence {
 
     /// Open with different backends for the state and the audit log.
     pub fn open_with_audit(state: Config, audit: Config) -> Result<Self, PersistError> {
-        let store = Store::open(state, needs()).map_err(err)?;
-        let audit_store = Store::open(audit, needs()).map_err(err)?;
+        let store = StateKv::open(state)?;
+        let audit_store = StateKv::open(audit)?;
         let this = Persistence {
             store,
             audit_store,
@@ -284,21 +340,8 @@ impl Persistence {
         Self::keys_in(&self.store, prefix)
     }
 
-    fn keys_in(store: &Store, prefix: &str) -> Result<Vec<String>, PersistError> {
-        let mut out = Vec::new();
-        let mut after: Option<String> = None;
-        loop {
-            let page = store
-                .list(prefix, after.as_deref(), NonZeroUsize::new(PAGE).unwrap())
-                .map_err(err)?;
-            out.extend(page.entries.iter().map(|e| e.key.clone()));
-            match page.next {
-                Some(c) => after = Some(c),
-                None => break,
-            }
-        }
-        out.sort();
-        Ok(out)
+    fn keys_in(store: &StateKv, prefix: &str) -> Result<Vec<String>, PersistError> {
+        store.keys(prefix).map_err(err)
     }
 
     /// Record (or replace) a service.
@@ -1073,6 +1116,43 @@ mod tests {
 
     fn snap(through: u64) -> GrantSnapshot {
         GrantSnapshot { through, rows: Vec::new() }
+    }
+
+    // ---- R40: tests for mutants the first cargo-mutants run left alive (docs/R40-MUTATION-RECORD.md) ----
+
+    #[test]
+    fn a_persist_error_names_the_state_store() {
+        assert_eq!(PersistError("disk full".into()).to_string(), "state store: disk full");
+    }
+
+    #[test]
+    fn a_reopened_store_counts_only_the_ops_after_the_snapshot_as_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let p = Persistence::open(dir.path()).unwrap();
+            for i in 0..5 {
+                p.append_grant_op(&op(&format!("c{i}"))).unwrap();
+            }
+            // A crash between "write the snapshot" and "remove the folded ops": the snapshot says
+            // through 1, but ops 0 and 1 are still on disk.
+            p.store.put_record(SNAPSHOT_KEY, &snap(1)).unwrap();
+        }
+        let p = Persistence::open(dir.path()).unwrap();
+        assert_eq!(p.pending_grant_ops(), 3, "ops 2, 3 and 4 are after the snapshot; 0 and 1 are covered");
+    }
+
+    #[test]
+    fn pruning_removes_at_most_eight_events_per_append() {
+        let p = Persistence::open_with(Config::Memory).unwrap();
+        for i in 0..20 {
+            p.append_audit(&format!("e{i}")).unwrap();
+        }
+        p.set_audit_limit(1);
+        p.append_audit("last").unwrap();
+        let n = p.load_audit(None, 100).unwrap().len();
+        assert_eq!(n, 21 - 8, "21 events, the cap removes 8, the rest wait for later appends");
+        p.append_audit("again").unwrap();
+        assert_eq!(p.load_audit(None, 100).unwrap().len(), 22 - 16, "each append removes up to 8 more");
     }
 
     #[test]
