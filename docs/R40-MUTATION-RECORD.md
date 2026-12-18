@@ -18,15 +18,22 @@ Written 2026-12-18 by the Commy lane. Base: origin/main 96ab68a (0.34.4). Tool: 
 | B (before new tests) | 17 | 16 | 0 | 1 | 0 |
 | C (after new tests) | 24 | 21 | 1 | 2 | 0 |
 
-## The 11 missed in pass A
+## The 11 missed in pass A (each, with the test that now kills it)
 
-| Mutant | Disposition |
-|---|---|
-| `PermissionSet::has_any` -> `true`; `has_all` -> `false` | caught now: `has_any_and_has_all_distinguish_present_from_absent` |
-| `SetupError` `Display::fmt` -> `Ok(Default::default())` | caught now: `setup_errors_say_which_variable_and_why` |
-| `file_format`: `\|\|` -> `&&` | caught now: `file_format_is_read_from_either_auth_framework_table` (a file with only one of the two tables) |
-| `from_env` match guard (3 mutants) | caught now: `the_verifier_refuses_to_start_without_a_long_enough_master_secret` (empty and set values) |
-| `valid_subject` -> `true`; two `&&` -> `\|\|` | caught now: `subjects_are_bounded_and_limited_to_a_safe_alphabet` |
-| `ClientTenantPermissions::is_expired`: `>` -> `>=` | **equivalent, no test**: it compares `now()` with the expiry, so the two differ only when the two timestamps are equal to the nanosecond; a test cannot arrange that without a clock seam |
+All tests are in the `tests` module of the file named. Pass C (same settings) re-ran these functions and caught 10; the 11th is equivalent.
+
+| # | Mutant | Killed by |
+|---|---|---|
+| 1 | `src/auth/permissions.rs:105` `PermissionSet::has_any` -> `true` | `has_any_and_has_all_distinguish_present_from_absent` (asserts `has_any` false when none held and for an empty list) |
+| 2 | `src/auth/permissions.rs:110` `PermissionSet::has_all` -> `false` | same test (asserts `has_all` true for a held permission and, vacuously, an empty list) |
+| 3 | `src/auth/permissions.rs:235` `is_expired`: `>` -> `>=` | **no test: equivalent.** The line is `jiff::Timestamp::now() > expiry`. The mutant differs only when `now()` equals `expiry` exactly, i.e. the same nanosecond; `now()` is read inside the function and there is no clock seam, so a test cannot make them equal, and in production the instant of equality is not a state worth distinguishing (one nanosecond of grace) |
+| 4 | `src/server/framework_verifier.rs:47` `SetupError` `Display::fmt` -> `Ok(Default::default())` | `setup_errors_say_which_variable_and_why` |
+| 5 | `framework_verifier.rs:135` `file_format`: `\|\|` -> `&&` | `file_format_is_read_from_either_auth_framework_table` (files with only `auth_tokens`, only `kv_store`) |
+| 6 | `framework_verifier.rs:170` `from_env` guard `!s.is_empty()` -> `true` | `the_verifier_refuses_to_start_without_a_long_enough_master_secret` (empty variable must be `MasterSecretMissing`) |
+| 7 | `framework_verifier.rs:170` guard -> `false` | same test (a set, long-enough secret must start the verifier) |
+| 8 | `framework_verifier.rs:170` delete `!` | same test, both assertions |
+| 9 | `framework_verifier.rs:273` `valid_subject` -> `true` | `subjects_are_bounded_and_limited_to_a_safe_alphabet` |
+| 10 | `framework_verifier.rs:274` `&&` -> `\|\|` | same test |
+| 11 | `framework_verifier.rs:275` `&&` -> `\|\|` | same test |
 
 Pass B: every grant mutant was already caught. Pass C: the one survivor is the equivalent mutant above.
