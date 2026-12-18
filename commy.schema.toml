@@ -118,6 +118,15 @@ env = "COMMY_AUTH_STORAGE"
 restart = true
 
 [[value]]
+key = "state_storage"
+type = "enum"
+default = "fs"
+choices = ["fs", "fs-durable"]
+description = "how the service registry, grants and audit log are stored in state_dir: fs (today's layout) or fs-durable (PersistAnt's registry file backend, flushed to stable storage before a write is acknowledged); a directory written with the other value is refused, not converted"
+env = "COMMY_STATE_STORAGE"
+restart = true
+
+[[value]]
 key = "max_service_size"
 type = "int"
 default = 10485760
