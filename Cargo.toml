@@ -5,6 +5,7 @@
     license      = "MIT"
     name         = "commy"
     repository   = "https://github.com/ciresnave/commy"
+    rust-version = "1.95"
     version      = "0.34.7"
 
 [features]

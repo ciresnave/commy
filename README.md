@@ -6,7 +6,7 @@ bookkeeping. What the bytes mean is up to the programs that use them. Programs o
 machine map the file directly; programs elsewhere keep a mirror and exchange only the byte ranges
 that changed, over WebSocket Secure.
 
-Builds on **stable Rust** (no nightly features).
+Builds on **stable Rust** (no nightly features). Minimum supported Rust version: **1.95**, measured 2026-12-18 at 0.34.6: `cargo check --all-targets` and `cargo test` pass on 1.95.0, and Cargo refuses 1.94 (auth-framework, configurant and opendal declare 1.95). It is raised whenever a dependency raises its own, and the change is noted in the CHANGELOG.
 
 ## Pieces
 
