@@ -126,6 +126,7 @@ fn a_session_import_does_not_end_up_in_a_snapshot() {
     s.grants.import_session(TENANT, "bob", &perms).unwrap();
     assert!(s.grants.allows(TENANT, "bob", "s1", Action::Admin), "the live session has it");
     s.compact_grants().unwrap();
+    drop(s); // a restart: the old server no longer holds the state directory
     let restarted = open(dir.path(), 0);
     assert!(!restarted.grants.allows(TENANT, "bob", "s1", Action::Admin), "authentication imports it again");
     assert!(restarted.grants.allows(TENANT, "ann", "s1", Action::Read));

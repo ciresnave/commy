@@ -6223,8 +6223,19 @@ mod audit_log_tests {
                 assert!(l.iter().any(|x| x.contains(want)), "{want} missing from {l:#?}");
             }
         }
+        // The revocation's rotation task may still hold the old server (and the state directory's lock);
+        // wait for it on the runtime so it can finish.
         let mut s = Server::with_dev_auth(true);
-        s.enable_persistence(state.path()).unwrap();
+        for tries in 0.. {
+            match s.enable_persistence(state.path()) {
+                Ok(_) => break,
+                Err(e) if e.0.contains("in use by another Commy server") && tries < 1500 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    s = Server::with_dev_auth(true);
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
         let l = lines(&s);
         assert!(l.iter().any(|x| x.contains("grant REVOKED") && x.contains("bob") && x.contains("admin")), "who and what are kept: {l:#?}");
         assert_eq!(l.iter().filter(|x| x.contains("server STARTED")).count(), 2, "one per start: {l:#?}");
