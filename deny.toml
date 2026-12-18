@@ -5,12 +5,9 @@ all-features = true
 
 [advisories]
 version = 2
-# RUSTSEC-2026-0543 was renewed ONCE to 2027-01-16 (see its reason). RUSTSEC-2026-0555 was renewed ONCE to 2027-01-16 (board 555 A, 2026-12-04):
-# never renew either again; cargo-deny does not enforce these dates. Exits: ROADMAP rows R34, R37, R38. Remove each entry when its crate is out of Cargo.lock.
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "renewed once (PM, CireSnave 2026-12-04, board 553 A); migration row R34 due 2027-01-15; ignore runs to 2027-01-16; chrono unmaintained, transitive only; never renew again" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz 0.10.4 unmaintained; maintenance advisory, not a vulnerability; renewed once (PM, CireSnave 2026-12-04, board 555 A); held by auth-framework (role-system 1.3.0, tokio-cron-scheduler 0.15.1); migration rows R37 and R38 due 2027-01-08; ignore runs to 2027-01-16; never renew again" },
-]
+# No advisory ignores. RUSTSEC-2026-0543 (chrono) and RUSTSEC-2026-0555 (chrono-tz) were removed 2026-12-18 with the move to auth-framework 0.6.0-rc376,
+# which no longer pulls either crate into Cargo.lock (ROADMAP R34, R37, R38).
+ignore = []
 
 [licenses]
 version = 2

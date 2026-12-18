@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.6 - 2026-12-18 (allocated by pm-assist; dependency update, not breaking)
+
+- **Dependencies:** `auth-framework` 0.6.0-rc376 (current release). `chrono` and `chrono-tz` are no longer in `Cargo.lock`, so `deny.toml` carries no advisory ignores. No behaviour change.
+
 ## 0.34.5 - 2026-12-18 (allocated by pm-assist; tests and docs only, not breaking)
 
 - R40 mutation pass: new tests for the mutants the first cargo-mutants run missed, and the record in docs/R40-MUTATION-RECORD.md. No behaviour change.
