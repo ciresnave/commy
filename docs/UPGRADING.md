@@ -65,6 +65,38 @@ the daily publish. Build from `main` (needs Rust 1.95), or take 0.34.0. No prebu
 | 0.34.2 | 0.34.3 | nothing | `auth-framework` rc368 refuses credentials for a subject with no account record. Commy's own path already did (tested on rc341 and rc368). |
 | 0.34.3 | 0.34.4 | nothing | New setting `auth_storage` (`COMMY_AUTH_STORAGE`): `sqlite` (default; what Commy always read) or `persistant-sqlite`. **The two formats are not interchangeable:** a tenant file of the other format is refused at login with a message that says so, never converted and never written to. To switch, migrate with `auth-framework`'s `persistant_migrate::migrate_sqlite_to_storage`, then change the setting. PostgreSQL and MySQL tenant stores are not offered. |
 | 0.34.4 | 0.34.6 | nothing | `auth-framework` rc376; `chrono` and `chrono-tz` leave the build; tests and docs. No behaviour change. |
+| 0.34.6 | 0.34.9 | nothing | New setting `state_storage` (`COMMY_STATE_STORAGE`): `fs` (default; the layout every earlier version wrote, so an existing `state_dir` opens unchanged) or `fs-durable` (PersistAnt's registry file backend; writes are flushed to stable storage before they are acknowledged). **The layouts are not interchangeable:** a `state_dir` written with one is refused, naming the setting, when started with the other; nothing is converted on open. `fs-durable` was verified by PersistAnt on ext4 and NTFS only; macOS, ReFS and network shares are **not checked**. Dependency: `persistant` 0.30.21. |
+| 0.34.9 | the first release that has `commy migrate-state` (the number is set when it is released; check with `commy migrate-state` itself, which prints usage) | nothing | A running server now holds a lock file (`commy.lock`) in its `state_dir`; a second server on the same directory is refused with `is in use by another Commy server`. **What you see:** the second server stops at start with `<dir> is in use by another Commy server (it holds <dir>/commy.lock); stop that server first, or use a different state_dir`. **What to do:** stop the first server, or give the second its own `state_dir`. **A crash does not wedge the directory:** the lock is an operating-system file lock on `commy.lock`, which the system releases when the process ends however it ends; the file itself stays behind and is harmless (a test kills a lock-holding process and starts again on the same directory). **What it covers:** servers on the same machine using the same local directory. It is not checked across two hosts or on a network share, where file locks may not be honoured: never point two servers at one shared `state_dir`. A pre-existing server of an older version does not take the lock, so do not rely on the refusal across versions. New command `commy migrate-state` (see "Moving the state to fs-durable"). |
+
+## Moving the state to fs-durable
+
+`state_storage = "fs-durable"` is opt-in; the default stays `fs`. An existing `state_dir` is not converted by changing the setting (the
+start is refused, naming the setting). To move the state, use the one-shot command; it copies, it never changes the source:
+
+0. Back up as in "Before any upgrade", and run the version of Commy that has `migrate-state` (it is the same release that adds the lock file).
+1. Stop the server. The command refuses a directory a current server holds (`SOURCE_IN_USE`, exit 3). A server of an older version does
+   not hold the lock, so the command cannot see it: stop it yourself first.
+2. Dry run (the default; writes nothing, not even the target):
+   `commy migrate-state --from <state_dir> [--to <new dir>]`. `--to` defaults to `<state_dir>.durable`, a sibling of the source (never inside it). `--apply` does not need `--to`; without it the same default is used. It reads every record (services, deletions, grant operations, the grant snapshot and the audit log; `auth_dir` is not touched), prints the
+   record count, the total size of the records in bytes (each serialised as JSON), and the newest audit event's sequence and hash, and says where the target would be.
+3. `commy migrate-state --from <state_dir> --to <new dir> --apply` writes the target next to the source as `<new dir>.partial`, closes it,
+   reads it back from disk, compares every record (not only the counts) with the source, and only then renames it to `<new dir>`. A
+   mismatch exits 6 (`VERIFY_MISMATCH`), says nothing was switched and leaves the `.partial` directory for you to look at; this command
+   never deletes anything, so after any failed `--apply` look at the message, then delete the `.partial` directory yourself before trying
+   again (a leftover one is refused with exit 5). A successful `--apply` prints the counts and the audit head, then says the settings were not changed.
+4. Read the report (the record count and audit head must match the dry run), then switch by hand: with the server stopped, set `state_storage = "fs-durable"` and `state_dir = "<new dir>"`, start it (these two settings are read at start; restart to apply them). The command
+   changes no setting. The old directory is untouched, so going back is the old two settings; anything the new server wrote after the switch is not in the
+   old directory. You can tell which storage is in use from the "State storage" line the server prints at start.
+
+Running the same command again on a finished target says `ALREADY MIGRATED` and changes nothing (it compares and exits 0). Exit codes: 0 ok,
+2 usage, 3 `SOURCE_IN_USE`, 4 `SOURCE_UNREADABLE` (not a directory, no fs data, already fs-durable, or a record or key it does not
+know; nothing is dropped silently), 5 `TARGET_CONFLICT` (the target holds something else, or a `.partial` is left over), 6 `VERIFY_MISMATCH`,
+7 `WRITE_FAILED`. The target must be a new directory: not the source and not inside it.
+
+Disk: the target needs about the size of the source free. Exit 4 is one code for several causes; the message says which.
+
+**Not checked:** a migration of a very large state (it holds every record in memory at once), and a power loss during `--apply`
+(the target only appears by a rename after verification, but this was not tested by cutting power).
 
 ## If something refuses to start
 

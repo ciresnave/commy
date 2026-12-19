@@ -66,3 +66,18 @@ Result: 39 tested in 49m: 31 caught, 2 missed, 6 unviable, 0 timeouts. The six u
 | 2 | 250 `holds_files`: delete `!` in `!ft.is_dir() \|\| holds_files(..)` (an empty subdirectory counted as data) | same test (empty nested directories hold nothing) |
 
 Both survivors were in the layout check and are now killed by one test; re-run with `--re holds_files` (same settings, output `out2`): 7 tested in 13m, 7 caught, 0 missed.
+
+## `migrate-state` and the state-directory lock (branch `migrate-state`, from 4bdf1a4)
+
+Settings: `cargo mutants --jobs=1 --file src/persist.rs --re 'DirLock|MigrateFailure|migrate_state|read_source|read_target|inventory|read_all|head_of|totals|sibling|Rec::|open_durable_existing|MigrationReport|MigrateError'`, `CARGO_BUILD_JOBS=2`, own target dir, through `build-slot`. Baseline first failed in the unmutated tree (exit 4: `grant_compaction` opened a second server on a directory the first still held); fixed by dropping the first server in that test, then re-run.
+
+Result: 58 mutants, 45 caught, 7 missed, 6 unviable (80 min, output `out3`).
+
+| # | Mutant | Killed by |
+|---|---|---|
+| 1-3 | `DirLock::held`: NotFound guard -> `true`, -> `false`, `==` -> `!=` | `a_source_from_before_the_lock_file_is_read_and_either_store_alone_is_enough` (a directory with no lock file is not "in use"; a lock path that cannot be opened is an error, asserted on Windows) |
+| 4-5 | `Rec::json` -> `vec![0]`, `vec![1]` (byte count and comparison key) | same test (bytes exceed 20 per record) |
+| 6 | `inventory`: `\|\|` -> `&&` in the unknown-key check | `a_second_snapshot_key_is_a_stranger_and_stops_the_migration` |
+| 7 | `read_source`: `&&` -> `\|\|` (empty check on data and audit) | same first test (state alone, and audit alone, each migrate) |
+
+Re-run with `--re 'DirLock::held|Rec::json|inventory|read_source'` (same settings, output `out4`): 19 tested in 32m, 19 caught, 0 missed.

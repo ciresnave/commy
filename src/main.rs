@@ -8,6 +8,11 @@ use tokio::sync::RwLock;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `commy migrate-state --from <state_dir> [--to <dir>] [--apply]`: a one-shot command, not the server.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("migrate-state") {
+        std::process::exit(commy::persist::migrate_state_cli(&args[1..], &mut std::io::stdout(), &mut std::io::stderr()));
+    }
     // Configuration: environment variables, then the file (COMMY_CONFIG or ./commy.toml), then defaults.
     let settings = match commy::config::Settings::from_env() {
         Ok(s) => s,
