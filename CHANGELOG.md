@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (not breaking; tests and docs, version class to be allocated by pm-assist)
+## 0.35.3 - 2026-12-19 (allocated by pm-assist; tests and docs, not breaking)
 
 - **Tests:** `commy migrate-state` run as the real binary (exit codes 0, 2, 3, 4, 5); a cold-standby restore test (a stopped state directory copied to another directory starts and reads back every record).
 - **Docs:** `docs/RUNBOOK-COLD-STANDBY.md`; README links to the docs are absolute so they work on crates.io; ROADMAP R10 and R27 record the 2026-12-19 rulings.
