@@ -230,9 +230,15 @@ impl ClientTenantPermissions {
 
     /// Check if permissions have expired
     pub fn is_expired(&self) -> bool {
+        self.is_expired_at(jiff::Timestamp::now())
+    }
+
+    /// Whether the permissions had expired at `now`. A permission is valid up to and including the
+    /// instant it names; the clock is a parameter so that boundary can be tested.
+    pub fn is_expired_at(&self, now: jiff::Timestamp) -> bool {
         if let Some(expires) = &self.expires_at {
             if let Ok(expiry) = expires.parse::<jiff::Timestamp>() {
-                return jiff::Timestamp::now() > expiry;
+                return now > expiry;
             }
         }
         false
@@ -401,6 +407,16 @@ mod tests {
             perms,
         );
         assert!(!ctp.is_expired());
+    }
+
+    #[test]
+    fn a_permission_is_valid_up_to_and_including_the_instant_it_names() {
+        let mut ctp = ClientTenantPermissions::new("c".to_string(), "t".to_string(), PermissionSet::new());
+        ctp.expires_at = Some("2030-01-01T00:00:00Z".to_string());
+        let at: jiff::Timestamp = "2030-01-01T00:00:00Z".parse().unwrap();
+        assert!(!ctp.is_expired_at(at - jiff::SignedDuration::from_nanos(1)));
+        assert!(!ctp.is_expired_at(at), "valid at the very instant it names");
+        assert!(ctp.is_expired_at(at + jiff::SignedDuration::from_nanos(1)));
     }
 
     #[test]
