@@ -87,3 +87,27 @@ Re-run with `--re 'DirLock::held|Rec::json|inventory|read_source'` (same setting
 `src/main.rs` is not covered by the runs above. Its `migrate-state` hook (the argument check and `std::process::exit(code)`) is covered by the real-binary tests in `tests/migrate_state_cli.rs`: exit 0 (dry run, apply, repeat), 2 (usage), 3 (a running server holds the directory), 4 (nothing to read) and 5 (target holds something else). Exit 6 cannot be reached by a real process (it needs a fault between write and read-back), so it is covered in-process by the fault hook in `src/persist.rs`; exit 7 has no process-level test.
 
 Break check, by hand: `Some("migrate-state")` changed to `Some("migrate-statx")` in `src/main.rs`: both tests in `tests/migrate_state_cli.rs` failed (0 passed, 2 failed). Reverted; `git diff` of `src/main.rs` is empty. The server start-up path in `main.rs` is exercised by `tests/restart.rs`, which starts the real binary; no mutation run was made on it.
+
+## `grants.rs`, `mtls.rs`, `verify.rs` (2026-12-19, branch `r40-more-mutants`, from 4173d95)
+
+Settings: `cargo mutants --cargo-arg=--locked --jobs=1 --file src/server/<file>.rs`, one file per run, `CARGO_BUILD_JOBS=2`, no rustc wrapper, own target dir `C:/Projects/commy-wt-mut2-target` (outputs `out-grants`, `out-mtls`, `out-verify`), through `build-slot`. cargo-mutants 27.1.0, stable.
+
+| File | Tested | Caught | Missed | Unviable | Timeout |
+|---|---|---|---|---|---|
+| `src/server/mtls.rs` | 9 | 8 | 0 | 1 | 0 |
+| `src/server/verify.rs` | 11 | 8 | 0 | 3 | 0 |
+| `src/server/grants.rs` (before new tests) | 44 | 31 | 6 | 7 | 0 |
+
+`mtls.rs`: the unviable one is `identity_from_certificate -> Ok(Default::default())` (no `Default`). `verify.rs`: the three unviable ones replace a `verify` body with `Default::default()` (no `Default` for the future type). No tests were needed for either.
+
+The 6 missed in `grants.rs`:
+
+| # | Mutant | Result |
+|---|---|---|
+| 1 | 88 `GrantError` `Display::fmt` -> `Ok(Default::default())` | killed by `grant_errors_say_what_went_wrong` (exact text of all three variants) |
+| 2 | 453 `list`: delete arm `(TENANT_RESOURCE, "admin")` | killed by `list_names_tenant_admin_resize_and_tenant_wide_service_admin` |
+| 3 | 456 `list`: delete arm `(SERVICE_RESOURCE, "resize")` | same test |
+| 4 | 460 `list`: delete arm `(SERVICE_RESOURCE, "admin")` (tenant-wide service admin vanished from the list) | same test |
+| 5, 6 | 457 `list`: match guard `scope.is_some()` -> `true` / -> `false` | **equivalent, no test**: the arm on line 457 (with the guard) and the arm on line 460 (without) return the same value, so the guard cannot change any output. The arm is redundant; it was left alone. |
+
+Re-runs (same settings): `--re 'GrantError|RoleSystemGrants::list'` (outputs `out-grants2`) tested 8, 6 caught, 2 unviable, but its pattern did not match the `list` mutants (a pattern that matches nothing reports nothing); `--re 'RoleSystemGrants>::list'` (output `out-grants3`) tested 14 in 22m: 11 caught, 2 missed (the two equivalent ones, #5 and #6), 1 unviable; every arm deletion and #2 to #4 are caught. Not run again: the other 30 `grants.rs` mutants (already caught before the new tests).
