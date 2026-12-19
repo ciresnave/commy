@@ -45,6 +45,24 @@ start and Docker. In short: with `COMMY_ALLOW_DEV_AUTH` unset the server refuses
 `auth-framework` for their tenant (`docs/AUTHENTICATION.md`). Service files live under `tenant_<id>/`
 in the working directory.
 
+## Installing and using
+
+```
+cargo install commy --locked      # the server binary; needs Rust 1.95 or newer
+commy                              # reads commy.toml or the COMMY_* variables; see below
+commy migrate-state --from <state_dir>   # dry run of moving the state to the fs-durable layout
+```
+
+As a library, `cargo add commy` and start the server from Rust: `examples/embedded_server.rs` is a complete, runnable
+example (`cargo run --example embedded_server`; it uses a throwaway certificate and development authentication, so it is for trying
+the protocol, not for deployment). `docs/UPGRADING.md` says what to do when moving between versions.
+
+Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
+`state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`
+(`COMMY_AUTH_STORAGE`) is `sqlite` or `persistant-sqlite` for the per-tenant authentication databases. The two layouts of each are not
+interchangeable and a directory written with one is refused by the other, naming the setting. A running server holds a lock
+(`commy.lock`) in its `state_dir` so a second server on the same directory is refused; it covers one machine and a local directory only.
+
 ## Known limits
 
 - Commy is not a backup, checkpointing or failover system: a mirror is a live, writable view of a service shared with the other clients, not a stored copy of past state, and Commy never snapshots, labels or restores what the bytes mean. Do not rely on a mirror as a backup.

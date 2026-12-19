@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.35.1 - 2026-12-19 (allocated by pm-assist; dependency refresh, docs and example, not breaking)
+
+- **Dependencies:** `Cargo.lock` refreshed to the latest compatible releases (77 packages, including `tokio` 1.54.2, `rustls` 0.23.49, `rcgen` 0.14.12, `serde` 1.0.230, `persistant` 0.30.21); the floors in `Cargo.toml` for those five and `serde_json` are raised to match.
+- **Docs:** README "Installing and using" (install, `auth_storage` and `state_storage`, the lock); `examples/embedded_server.rs`, a runnable server started from Rust that `cargo test` builds.
+
 ## 0.35.0 - 2026-12-19 (allocated by pm-assist; operator-visible behaviour change and new subcommand, minor)
 
 - **Behaviour change:** a running server now holds a lock file, `commy.lock`, in its `state_dir`. A second server started on the same directory is refused at start with `... is in use by another Commy server ...`; stop the first or use another `state_dir`. The lock is an operating-system file lock released when the process ends, so a crashed or killed server does not block the next start (tested). It covers one machine and a local directory; it is not a guard across hosts or network shares. Servers of older versions do not take it.

@@ -6,7 +6,7 @@
     name         = "commy"
     repository   = "https://github.com/ciresnave/commy"
     rust-version = "1.95"
-    version      = "0.35.0"
+    version      = "0.35.1"
 
 [features]
     # The cluster code (src/clustering.rs, src/server/clustering) is experimental and not used by the server.
@@ -28,15 +28,15 @@ hkdf = "0.13"
     memmap2           = "0.9"
 persistant = { version = "0.30.21", features = ["registry"] }
 role-system = "2.0.0"
-    rustls            = "0.23"
-    rcgen             = "0.14.10"
-    serde             = { version = "1.0", features = ["derive"] }
-    serde_json        = "1.0"
+    rustls            = "0.23.49"
+    rcgen             = "0.14.12"
+    serde             = { version = "1.0.230", features = ["derive"] }
+    serde_json        = "1.0.157"
     toml              = "1.1"
     sha2              = "0.11"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite"] }
     thiserror         = "2.0"
-    tokio             = { version = "1.54.1", features = ["full"] }
+    tokio             = { version = "1.54.2", features = ["full"] }
     tokio-rustls      = "0.26"
     tokio-tungstenite = "0.30"
     uuid              = { version = "1.0", features = ["serde", "v4"] }
