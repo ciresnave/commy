@@ -1,6 +1,6 @@
 # Changelog
 
-0.35.0 - 2026-12-19 (allocated by pm-assist; operator-visible behaviour change and new subcommand, minor)
+## 0.35.0 - 2026-12-19 (allocated by pm-assist; operator-visible behaviour change and new subcommand, minor)
 
 - **Behaviour change:** a running server now holds a lock file, `commy.lock`, in its `state_dir`. A second server started on the same directory is refused at start with `... is in use by another Commy server ...`; stop the first or use another `state_dir`. The lock is an operating-system file lock released when the process ends, so a crashed or killed server does not block the next start (tested). It covers one machine and a local directory; it is not a guard across hosts or network shares. Servers of older versions do not take it.
 - **Added:** `commy migrate-state --from <dir> [--to <dir>] [--apply]`, which copies an `fs` state directory to a new `fs-durable` one with a verified read-back; dry run by default, never changes the source or any setting. See docs/UPGRADING.md.
