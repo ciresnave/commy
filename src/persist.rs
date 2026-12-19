@@ -2259,6 +2259,48 @@ mod tests {
         }
     }
 
+    /// Run only as the child of `a_lock_left_by_a_killed_process_does_not_block_the_next_start`: take the
+    /// lock, say so, and wait to be killed. Without the environment variable it does nothing.
+    #[test]
+    fn lock_holder_child() {
+        let Ok(dir) = std::env::var("COMMY_LOCK_CHILD_DIR") else { return };
+        let _lock = DirLock::take(Path::new(&dir)).unwrap();
+        println!("LOCKED");
+        use std::io::Write;
+        std::io::stdout().flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+
+    #[test]
+    fn a_lock_left_by_a_killed_process_does_not_block_the_next_start() {
+        use std::io::BufRead;
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "persist::tests::lock_holder_child", "--nocapture", "--test-threads=1"])
+            .env("COMMY_LOCK_CHILD_DIR", dir.path())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        // the test harness prints its own text on the same line, so match inside it
+        loop {
+            let line = lines.next().expect("the child ended before it took the lock").unwrap();
+            if line.contains("LOCKED") {
+                break;
+            }
+        }
+        // while the other process is alive, this one is refused
+        let e = DirLock::take(dir.path()).err().expect("refused while the other process lives");
+        assert!(e.0.contains("in use by another Commy server"), "{e}");
+        // kill it without any chance to clean up: the file stays behind, the lock does not
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(dir.path().join(LOCK_FILE).exists(), "the killed process leaves its lock file behind");
+        assert!(!DirLock::held(dir.path()).unwrap());
+        DirLock::take(dir.path()).expect("a killed server must not wedge its state directory");
+    }
+
     #[test]
     fn a_second_snapshot_key_is_a_stranger_and_stops_the_migration() {
         let (_r, from, to) = two_dirs();
