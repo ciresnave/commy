@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Tests and docs:** `cargo-mutants` run on `src/server/grants.rs`, `mtls.rs` and `verify.rs` (recorded in `docs/R40-MUTATION-RECORD.md`); two tests kill the four real misses in `grants.rs` (the grant error messages, and `list` naming `tenant:admin`, `service:resize` and tenant-wide `service:admin`). ROADMAP R34, R37 and R38 re-marked done against `Cargo.lock`; "done on lane/..." wording in R26, R33, R35 and R36 replaced by the release. No behaviour change.
+
 ## 0.35.4 - 2026-12-19 (allocated by pm-assist; docs only, not breaking)
 
 - **Docs:** `docs/UPGRADING.md` gains "Older releases (0.4.1 to 0.26.x)", rows for the published releases below 0.27 built from this CHANGELOG (not run), and its header now covers 0.4.1 to 0.35.3. No code change.
