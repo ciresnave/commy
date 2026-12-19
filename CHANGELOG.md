@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.2 - 2026-12-19 (allocated by pm-assist; test seam, not breaking)
+
+- **Tests:** a clock seam makes the permission expiry boundary testable (R40 mutation record); no behaviour change.
+
 ## 0.35.1 - 2026-12-19 (allocated by pm-assist; dependency refresh, docs and example, not breaking)
 
 - **Dependencies:** `Cargo.lock` refreshed to the latest compatible releases (77 packages, including `tokio` 1.54.2, `rustls` 0.23.49, `rcgen` 0.14.12, `serde` 1.0.230, `persistant` 0.30.21); the floors in `Cargo.toml` for those five and `serde_json` are raised to match.
