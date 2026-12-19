@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.4 - 2026-12-19 (allocated by pm-assist; docs only, not breaking)
+
+- **Docs:** `docs/UPGRADING.md` gains "Older releases (0.4.1 to 0.26.x)", rows for the published releases below 0.27 built from this CHANGELOG (not run), and its header now covers 0.4.1 to 0.35.3. No code change.
+
 ## 0.35.3 - 2026-12-19 (allocated by pm-assist; tests and docs, not breaking)
 
 - **Tests:** `commy migrate-state` run as the real binary (exit codes 0, 2, 3, 4, 5); a cold-standby restore test (a stopped state directory copied to another directory starts and reads back every record).
