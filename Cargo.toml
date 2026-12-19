@@ -6,7 +6,7 @@
     name         = "commy"
     repository   = "https://github.com/ciresnave/commy"
     rust-version = "1.95"
-    version      = "0.35.0"
+    version      = "0.35.1"
 
 [features]
     # The cluster code (src/clustering.rs, src/server/clustering) is experimental and not used by the server.
