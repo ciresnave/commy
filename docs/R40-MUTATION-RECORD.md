@@ -81,3 +81,9 @@ Result: 58 mutants, 45 caught, 7 missed, 6 unviable (80 min, output `out3`).
 | 7 | `read_source`: `&&` -> `\|\|` (empty check on data and audit) | same first test (state alone, and audit alone, each migrate) |
 
 Re-run with `--re 'DirLock::held|Rec::json|inventory|read_source'` (same settings, output `out4`): 19 tested in 32m, 19 caught, 0 missed.
+
+## `main.rs` hook and exit codes (by hand, not cargo-mutants)
+
+`src/main.rs` is not covered by the runs above. Its `migrate-state` hook (the argument check and `std::process::exit(code)`) is covered by the real-binary tests in `tests/migrate_state_cli.rs`: exit 0 (dry run, apply, repeat), 2 (usage), 3 (a running server holds the directory), 4 (nothing to read) and 5 (target holds something else). Exit 6 cannot be reached by a real process (it needs a fault between write and read-back), so it is covered in-process by the fault hook in `src/persist.rs`; exit 7 has no process-level test.
+
+Break check, by hand: `Some("migrate-state")` changed to `Some("migrate-statx")` in `src/main.rs`: both tests in `tests/migrate_state_cli.rs` failed (0 passed, 2 failed). Reverted; `git diff` of `src/main.rs` is empty. The server start-up path in `main.rs` is exercised by `tests/restart.rs`, which starts the real binary; no mutation run was made on it.
