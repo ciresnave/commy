@@ -26,7 +26,7 @@ All tests are in the `tests` module of the file named. Pass C (same settings) re
 |---|---|---|
 | 1 | `src/auth/permissions.rs:105` `PermissionSet::has_any` -> `true` | `has_any_and_has_all_distinguish_present_from_absent` (asserts `has_any` false when none held and for an empty list) |
 | 2 | `src/auth/permissions.rs:110` `PermissionSet::has_all` -> `false` | same test (asserts `has_all` true for a held permission and, vacuously, an empty list) |
-| 3 | `src/auth/permissions.rs:235` `is_expired`: `>` -> `>=` | **no test: equivalent.** The line is `jiff::Timestamp::now() > expiry`. The mutant differs only when `now()` equals `expiry` exactly, i.e. the same nanosecond; `now()` is read inside the function and there is no clock seam, so a test cannot make them equal, and in production the instant of equality is not a state worth distinguishing (one nanosecond of grace) |
+| 3 | `src/auth/permissions.rs` `is_expired`: `>` -> `>=` | **killed since the clock seam:** `is_expired_at(now)` takes the clock as a parameter and `a_permission_is_valid_up_to_and_including_the_instant_it_names` tests the exact instant (and one nanosecond either side). Re-run with `--re is_expired --jobs=1`: 7 tested, 7 caught. |
 | 4 | `src/server/framework_verifier.rs:47` `SetupError` `Display::fmt` -> `Ok(Default::default())` | `setup_errors_say_which_variable_and_why` |
 | 5 | `framework_verifier.rs:135` `file_format`: `\|\|` -> `&&` | `file_format_is_read_from_either_auth_framework_table` (files with only `auth_tokens`, only `kv_store`) |
 | 6 | `framework_verifier.rs:170` `from_env` guard `!s.is_empty()` -> `true` | `the_verifier_refuses_to_start_without_a_long_enough_master_secret` (empty variable must be `MasterSecretMissing`) |
