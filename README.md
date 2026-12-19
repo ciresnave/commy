@@ -12,7 +12,7 @@ Builds on **stable Rust** (no nightly features). Minimum supported Rust version:
 
 | Piece | Where |
 |-------|-------|
-| Server (`commy` binary and library) | this repository |
+| Server (`commy` binary and library) | this crate, [github.com/ciresnave/commy](https://github.com/ciresnave/commy) |
 | Wire contract: messages, JSON Schema, golden vectors, Rust types | [`commy-wire`](https://crates.io/crates/commy-wire) |
 | Write detection (page-fault trapping, scan fallback) | [`dirty-ranges`](https://crates.io/crates/dirty-ranges) |
 | Rust SDK | `commy-sdk-rust` |
@@ -39,10 +39,10 @@ It is **not frozen** until the first coordinated release.
 
 ## Running the server
 
-`docs/DEPLOYMENT.md` has the settings (environment variables or a TOML file), a minimal production
+[`docs/DEPLOYMENT.md`](https://github.com/ciresnave/commy/blob/main/docs/DEPLOYMENT.md) has the settings (environment variables or a TOML file), a minimal production
 start and Docker. In short: with `COMMY_ALLOW_DEV_AUTH` unset the server refuses to start without
 `COMMY_AUTH_MASTER_SECRET`, and clients authenticate with an API key or JWT issued by
-`auth-framework` for their tenant (`docs/AUTHENTICATION.md`). Service files live under `tenant_<id>/`
+`auth-framework` for their tenant ([`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md)). Service files live under `tenant_<id>/`
 in the working directory.
 
 ## Installing and using
@@ -55,7 +55,7 @@ commy migrate-state --from <state_dir>   # dry run of moving the state to the fs
 
 As a library, `cargo add commy` and start the server from Rust: `examples/embedded_server.rs` is a complete, runnable
 example (`cargo run --example embedded_server`; it uses a throwaway certificate and development authentication, so it is for trying
-the protocol, not for deployment). `docs/UPGRADING.md` says what to do when moving between versions.
+the protocol, not for deployment). [`docs/UPGRADING.md`](https://github.com/ciresnave/commy/blob/main/docs/UPGRADING.md) says what to do when moving between versions.
 
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
 `state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`
@@ -66,7 +66,7 @@ interchangeable and a directory written with one is refused by the other, naming
 ## Known limits
 
 - Commy is not a backup, checkpointing or failover system: a mirror is a live, writable view of a service shared with the other clients, not a stored copy of past state, and Commy never snapshots, labels or restores what the bytes mean. Do not rely on a mirror as a backup.
-- One server only: the clustering code is experimental, unused and compiled only with the Cargo feature `clustering` (`docs/CLUSTERING.md`).
+- One server only: the clustering code is experimental, unused and compiled only with the Cargo feature `clustering` ([`docs/CLUSTERING.md`](https://github.com/ciresnave/commy/blob/main/docs/CLUSTERING.md)).
 - Service files carry no per-file operating-system permissions; a long random name inside an
   unlisted tenant directory is the only barrier on the server's machine.
 - The audit log is durable but best effort, and hash-chained: `Server::verify_audit` detects modification, insertion and reordering of
@@ -74,10 +74,10 @@ interchangeable and a directory written with one is refused by the other, naming
   its head elsewhere (`Server::audit_head`). Events are appended under
   `<state dir>/audit/`; a write that fails is counted in `Server::audit_failures` and never blocks the
   operation it describes). A tenant administrator can read its own tenant's events over the wire (`ReadAudit`, `commy-wire` `spec/audit.md`): only events tagged with that tenant are served, events written before tagging and server-wide events never are, and the tag is covered by the hash chain for events written since R30 (`commy-audit-v2`; older events carry a v1 hash that does not cover it). The grant operation log is folded into a snapshot every 1000 changes (`COMMY_GRANT_COMPACT_AFTER`).
-- Credential methods (`auth_methods`, default `api_key,jwt`): `basic` (user and password through `auth-framework`) and `mtls` (a TLS client certificate naming `commy://<tenant>/<client_id>`, `tls_client_ca_path` + `tls_client_auth`) are opt-in; `custom` is never offered by the binary. See `docs/AUTHENTICATION.md`.
-- Markdown files outside `README.md`, `ROADMAP.md`, `CHANGELOG.md` and `docs/` may still describe the
+- Credential methods (`auth_methods`, default `api_key,jwt`): `basic` (user and password through `auth-framework`) and `mtls` (a TLS client certificate naming `commy://<tenant>/<client_id>`, `tls_client_ca_path` + `tls_client_auth`) are opt-in; `custom` is never offered by the binary. See [`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md).
+- Markdown files outside `README.md`, [`ROADMAP.md`](https://github.com/ciresnave/commy/blob/main/ROADMAP.md), [`CHANGELOG.md`](https://github.com/ciresnave/commy/blob/main/CHANGELOG.md) and `docs/` may still describe the
   removed variable model (`tests/README.md` is about the storage-backend tests). Trust this README and
-  `CHANGELOG.md`.
+  [`CHANGELOG.md`](https://github.com/ciresnave/commy/blob/main/CHANGELOG.md).
 
 ## Building and testing
 

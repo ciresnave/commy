@@ -30,4 +30,4 @@ The code behind the `clustering` feature (about 7,000 lines with `src/clustering
 
 ## Not checked
 
-Whether PersistAnt offers replication or a consistent online copy; whether a restore on another machine works as option 1 describes (no test does it).
+Whether a restore on another machine works as option 1 describes: `docs/RUNBOOK-COLD-STANDBY.md` and `tests/cold_standby.rs` cover a copy to a different directory on one machine only. (Settled 2026-12-19: PersistAnt 0.30.21 has no replication or online-copy feature, read in its README and registry source.)
