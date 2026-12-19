@@ -654,4 +654,30 @@ mod tests {
         assert!(!g.allows("t", "viewer", "svc-1", Action::Write));
         assert!(!g.is_tenant_admin("t", "viewer"));
     }
+
+    #[test]
+    fn grant_errors_say_what_went_wrong() {
+        assert_eq!(GrantError::UnknownPermission("x:y".into()).to_string(), "unknown permission 'x:y'");
+        assert_eq!(
+            GrantError::WrongScope("tenant:admin".into()).to_string(),
+            "'tenant:admin' cannot be granted at this scope"
+        );
+        assert_eq!(GrantError::Backend("disk".into()).to_string(), "grant store error: disk");
+    }
+
+    #[test]
+    fn list_names_tenant_admin_resize_and_tenant_wide_service_admin() {
+        let g = store();
+        g.grant("t", "tina", None, &[Spec::TenantAdmin]).unwrap();
+        g.grant("t", "rex", Some("svc-1"), &[Spec::Service(Action::Resize)]).unwrap();
+        g.grant("t", "ann", None, &[Spec::Service(Action::Admin)]).unwrap();
+        let has = |client: &str, service: Option<&str>, perm: &str| {
+            g.list("t", Some(client), None).iter().any(|e| {
+                e.service_id.as_deref() == service && e.permissions.iter().any(|p| p == perm)
+            })
+        };
+        assert!(has("tina", None, "tenant:admin"), "{:?}", g.list("t", Some("tina"), None));
+        assert!(has("rex", Some("svc-1"), "service:resize"), "{:?}", g.list("t", Some("rex"), None));
+        assert!(has("ann", None, "service:admin"), "{:?}", g.list("t", Some("ann"), None));
+    }
 }
