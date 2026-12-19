@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.35.4 - 2026-12-19 (allocated by pm-assist; docs only, not breaking)
 
 - **Docs:** `docs/UPGRADING.md` gains "Older releases (0.4.1 to 0.26.x)", rows for the published releases below 0.27 built from this CHANGELOG (not run), and its header now covers 0.4.1 to 0.35.3. No code change.
 
