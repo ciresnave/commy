@@ -17,3 +17,14 @@ Run: `cargo install commy --version 0.35.5 --locked` into a scratch root install
 ### Fourth run, 2026-12-20 (live server, SDK client)
 
 Run: the built `embedded_server` example (development authentication, throwaway certificate) served; a new project with `commy-sdk-rust = 0.23.6` from crates.io, using the README quick-start snippet plus `Client::with_tls_root_pem` (the example's self-signed certificate, which the snippet alone would refuse), connected, authenticated as `my_tenant` and created a 65,536-byte service: `connected`, `authenticated`, `created <uuid>`. Development authentication accepts any caller, so this checks the connection path, not credential checking. The full `cargo test --locked` of this branch passed (413 library tests and the integration tests, none failed). **Still not run:** the `commy` binary as a server, `migrate-state` on a populated `fs` state directory or with `--apply`, sharing bytes (the SDK README's second snippet). The trial stays partial.
+
+### Fifth run, 2026-12-20 (the installed binary as a server)
+
+Run, per item (installed `commy` 0.35.5 from `cargo install --locked`, certificate from the installed `gen_certs`, `COMMY_ALLOW_DEV_AUTH=1`, state in a scratch directory; `commy-sdk-rust` 0.23.6 client):
+
+- `commy` as a server with `COMMY_TLS_CERT_PATH`, `COMMY_TLS_KEY_PATH`, `COMMY_STATE_DIR`, `COMMY_AUTH_DIR`, `COMMY_LISTEN_ADDR` and `COMMY_LISTEN_PORT`: started, printed the development-authentication warning, accepted the client. PASS.
+- README client snippet (connect, authenticate, create a service): PASS against this server (with `with_tls_root_pem` for its self-signed certificate).
+- SDK shared-bytes snippet (`open_shared` returned none so `open_remote` ran, `shared_write` at offset 8, `flush_shared`, `poll_shared_updates` returned false because no other member wrote, `shared_read` returned `[104, 101, 108, 108, 111]`, "hello"): PASS. Local mapping was not exercised (the service is closed to it until an administrator opens it) nor a second member.
+- `commy migrate-state --from <copy of that state>` (server stopped, a copy, never the original): dry run printed `DRY RUN: nothing was written`, 4 records, 877 bytes; with `--apply` printed `WRITTEN: the target was re-read from disk and matches the source`, target `<copy>.durable`, source untouched. PASS.
+
+**Still not run:** a server started on the migrated `fs-durable` directory, real credential checking (this run used development authentication), local mapping, a second member receiving updates, another operating system. The trial is no longer limited to reading, but is still not complete.
