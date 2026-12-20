@@ -236,12 +236,14 @@ impl ClientTenantPermissions {
     /// Whether the permissions had expired at `now`. A permission is valid up to and including the
     /// instant it names; the clock is a parameter so that boundary can be tested.
     pub fn is_expired_at(&self, now: jiff::Timestamp) -> bool {
-        if let Some(expires) = &self.expires_at {
-            if let Ok(expiry) = expires.parse::<jiff::Timestamp>() {
-                return now > expiry;
-            }
+        match &self.expires_at {
+            None => false,
+            // An expiry that cannot be read is treated as already passed.
+            Some(expires) => match expires.parse::<jiff::Timestamp>() {
+                Ok(expiry) => now > expiry,
+                Err(_) => true,
+            },
         }
-        false
     }
 }
 
@@ -469,17 +471,13 @@ mod tests {
     }
 
     #[test]
-    fn test_is_expired_with_unparseable_date_returns_false() {
-        let mut ctp = ClientTenantPermissions::new(
-            "c".to_string(),
-            "t".to_string(),
-            PermissionSet::new(),
-        );
-        ctp.expires_at = Some("not-a-valid-date".to_string());
-        assert!(
-            !ctp.is_expired(),
-            "Unparseable expiry date must NOT be treated as expired"
-        );
+    fn an_unparseable_expiry_is_treated_as_expired() {
+        for bad in ["not-a-valid-date", "", "2030-13-45T00:00:00Z", "2030-01-01"] {
+            let mut ctp = ClientTenantPermissions::new("c".to_string(), "t".to_string(), PermissionSet::new());
+            ctp.expires_at = Some(bad.to_string());
+            assert!(ctp.is_expired(), "unparseable expiry {bad:?} must fail closed");
+            assert!(ctp.is_expired_at(jiff::Timestamp::UNIX_EPOCH), "{bad:?} is expired at any instant");
+        }
     }
 
     #[test]
