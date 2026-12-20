@@ -24,7 +24,7 @@
 
 ## Recommendation
 
-0 now; 1 if a consumer needs recovery. Do not start 2 until the FAM to Synapse merge settles whether replication belongs in Synapse, and a consumer states how much downtime and data loss it accepts. Rule 3 out.
+0 now; 1 if a consumer needs recovery. Code for 2 waits until the FAM to Synapse merge settles whether replication belongs in Synapse (A1); the design is written below (2026-12-20). Rule 3 out.
 
 The code behind the `clustering` feature (about 7,000 lines with `src/clustering.rs`) was written for the variable-based design and is not a base for any option above. Removing it is proposed as its own row (Breaking for anyone building with the feature); that needs the PM's word, because R10 keeps it while the merge is open.
 
