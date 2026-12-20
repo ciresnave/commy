@@ -49,3 +49,7 @@ Installed 0.35.5 `commy` with development authentication **off** (no `COMMY_ALLO
 - right key, tenant `other` that has no database: `authenticate REFUSED: Authentication failed`. PASS (matches "a tenant without a database is simply refused").
 
 **Still not run:** JWT, `basic` and `mtls` credentials; `cargo test` on Linux, an SDK client on Linux, macOS. The trial stays partial.
+
+### Eighth run, 2026-12-20 (Linux test suite)
+
+`cargo test --locked` of the repository at `ab4f86b` in WSL (Ubuntu 24.04, Rust 1.99.1, a separate target directory): 415 library tests passed and every integration test result line was `ok`, none failed. macOS: no macOS host, not tested.
