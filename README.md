@@ -49,12 +49,12 @@ in the working directory.
 
 ```
 cargo install commy --locked      # the server binary; needs Rust 1.95 or newer
-commy                              # reads commy.toml or the COMMY_* variables; see below
-commy migrate-state --from <state_dir>   # dry run of moving the state to the fs-durable layout
+commy                              # reads commy.toml or the COMMY_* variables (settings: docs/DEPLOYMENT.md; the crate ships commy.example.toml)
+commy migrate-state --from <state_dir>   # dry run (it changes nothing without --apply) of copying an existing `fs` state directory to the fs-durable layout
 ```
 
 As a library, `cargo add commy` and start the server from Rust: `examples/embedded_server.rs` is a complete, runnable
-example (`cargo run --example embedded_server`; it uses a throwaway certificate and development authentication, so it is for trying
+example ([source](https://github.com/ciresnave/commy/blob/main/examples/embedded_server.rs); run it from a checkout of the repository or the unpacked crate with `cargo run --example embedded_server`, it does not run from a project that only depends on `commy`; copying it needs `tokio`, `tempfile` and `rcgen` as dependencies; it uses a throwaway certificate and development authentication, so it is for trying
 the protocol, not for deployment). [`docs/UPGRADING.md`](https://github.com/ciresnave/commy/blob/main/docs/UPGRADING.md) says what to do when moving between versions.
 
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
@@ -80,6 +80,8 @@ interchangeable and a directory written with one is refused by the other, naming
   [`CHANGELOG.md`](https://github.com/ciresnave/commy/blob/main/CHANGELOG.md).
 
 ## Building and testing
+
+In a checkout of the repository:
 
 ```
 cargo build
