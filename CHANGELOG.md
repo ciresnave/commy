@@ -7,7 +7,7 @@
 
 ## 0.36.0 - 2026-12-20 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
 
-- **Behaviour change:** a permission whose `expires_at` cannot be read as a timestamp is now treated as expired and refuses the call. Write `expires_at` as an RFC 3339 timestamp such as `2030-01-01T00:00:00Z`, or leave it unset for no expiry.
+- **Behaviour change:** a permission whose `expires_at` cannot be read as a timestamp is treated as expired and refuses the call. Write `expires_at` as an RFC 3339 timestamp such as `2030-01-01T00:00:00Z`, or leave it unset for no expiry.
 
 ## 0.35.5 - 2026-12-19 (allocated by pm-assist; tests and docs, not breaking)
 
