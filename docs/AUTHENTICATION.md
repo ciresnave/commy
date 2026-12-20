@@ -45,7 +45,7 @@ Commy does not manage users. Create the tenant's database and its users and keys
 `FrameworkVerifier::tenant_secret`:
 
 ```rust
-let v = FrameworkVerifier::from_env(dir)?;               // reads COMMY_AUTH_MASTER_SECRET; its error is not a std::error::Error, so in a `Box<dyn Error>` function write `.map_err(|e| format!("{e:?}"))?`
+let v = FrameworkVerifier::from_env(dir)?;               // reads COMMY_AUTH_MASTER_SECRET
 let options = sqlx::sqlite::SqliteConnectOptions::new()
     .filename(v.database_path("acme"))
     .create_if_missing(true);

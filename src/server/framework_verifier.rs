@@ -57,6 +57,8 @@ impl std::fmt::Display for SetupError {
     }
 }
 
+impl std::error::Error for SetupError {}
+
 /// Derive a tenant's JWT secret: HKDF-SHA256 with the master secret as input keying material, a
 /// fixed salt naming this use, and the tenant id as `info`. Deterministic, so tokens survive a
 /// restart; different per tenant, so one tenant's tokens never verify for another.
@@ -396,6 +398,21 @@ mod tests {
             .unwrap();
         let k = f.create_api_key_with_role(&id, role, ttl).await.unwrap();
         (id, k)
+    }
+
+    /// `?` turns a `SetupError` into a `Box<dyn Error>`, as the provisioning code in
+    /// `docs/AUTHENTICATION.md` does. (`SetupError` carries a message, not another error, so it has no `source`.)
+    fn create_in(dir: &std::path::Path, master: &str) -> Result<FrameworkVerifier, Box<dyn std::error::Error>> {
+        Ok(FrameworkVerifier::new(dir, master)?)
+    }
+
+    #[test]
+    fn a_setup_error_converts_into_a_boxed_error_with_its_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = create_in(dir.path(), "short").err().expect("a short master secret is refused");
+        assert!(e.to_string().contains("at least"), "{e}");
+        assert!(e.source().is_none());
+        assert!(create_in(dir.path(), MASTER).is_ok());
     }
 
     #[test]
