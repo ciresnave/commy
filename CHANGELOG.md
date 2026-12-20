@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.36.0 - 2026-12-20 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
+
+- **Behaviour change:** a permission whose `expires_at` cannot be read as a timestamp is now treated as expired and refuses the call. Write `expires_at` as an RFC 3339 timestamp such as `2030-01-01T00:00:00Z`, or leave it unset for no expiry.
+
 ## 0.35.5 - 2026-12-19 (allocated by pm-assist; tests and docs, not breaking)
 
 - **Tests and docs:** `cargo-mutants` run on `src/server/grants.rs`, `mtls.rs` and `verify.rs` (recorded in `docs/R40-MUTATION-RECORD.md`); two tests kill the four real misses in `grants.rs` (the grant error messages, and `list` naming `tenant:admin`, `service:resize` and tenant-wide `service:admin`). ROADMAP R34, R37 and R38 re-marked done against `Cargo.lock`; "done on lane/..." wording in R26, R33, R35 and R36 replaced by the release. No behaviour change.
