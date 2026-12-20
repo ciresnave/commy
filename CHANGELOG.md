@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (version to be allocated by pm-assist; dependency, docs)
+
+- **Dependencies:** `configurant` 0.14.x to 0.15.0 (`Cargo.toml` floor and `Cargo.lock`); no source change was needed.
+- **Docs:** README client quick-start (with `commy-sdk-rust` linked), settings pointer, `migrate-state` wording, and how to run the embedded example; `docs/FRESH-EYES-TRIAL.md` records the 0.35.5 trial as partial; `docs/UPGRADING.md` brought up to 0.35.5.
+
 ## 0.36.0 - 2026-12-20 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
 
 - **Behaviour change:** a permission whose `expires_at` cannot be read as a timestamp is now treated as expired and refuses the call. Write `expires_at` as an RFC 3339 timestamp such as `2030-01-01T00:00:00Z`, or leave it unset for no expiry.

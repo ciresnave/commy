@@ -1,8 +1,8 @@
 # Upgrading Commy (for the operator)
 
-**Describes Commy 0.4.1 to 0.35.5 (`main` at 525d8c8, 2026-12-20). crates.io has 0.35.5 as its newest release (tag `v0.35.5`).** Rows below 0.27 are new and less tested than the rest: see "Older releases".
+**Describes Commy 0.4.1 to 0.36.0 (`main` at 78a427e, 2026-12-20). crates.io has 0.35.5 as its newest release (tag `v0.35.5`); 0.36.0 is on `main` until the daily publish.** Rows below 0.27 are new and less tested than the rest: see "Older releases".
 
-Built from `CHANGELOG.md` (0.4.1 to 0.35.5) and `commy.schema.toml`, not from memory. Where a release's entry does not
+Built from `CHANGELOG.md` (0.4.1 to 0.36.0) and `commy.schema.toml`, not from memory. Where a release's entry does not
 say what an operator must do, this page says "not classified" and does not guess. "Library callers" (code that depends on the `commy`
 crate) are mentioned only where it changes what a server operator sees; their breaking changes are in the CHANGELOG.
 
@@ -73,6 +73,7 @@ Build from `main` (needs Rust 1.95) for that. No prebuilt binary is documented h
 | 0.34.6 | 0.34.9 | nothing | New setting `state_storage` (`COMMY_STATE_STORAGE`): `fs` (default; the layout every earlier version wrote, so an existing `state_dir` opens unchanged) or `fs-durable` (PersistAnt's registry file backend; writes are flushed to stable storage before they are acknowledged). **The layouts are not interchangeable:** a `state_dir` written with one is refused, naming the setting, when started with the other; nothing is converted on open. `fs-durable` was verified by PersistAnt on ext4 and NTFS only; macOS, ReFS and network shares are **not checked**. Dependency: `persistant` 0.30.21. |
 | 0.34.9 | 0.35.0 (the first release with `commy migrate-state`; published 2026-12-19) | nothing | A running server now holds a lock file (`commy.lock`) in its `state_dir`; a second server on the same directory is refused with `is in use by another Commy server`. **What you see:** the second server stops at start with `<dir> is in use by another Commy server (it holds <dir>/commy.lock); stop that server first, or use a different state_dir`. **What to do:** stop the first server, or give the second its own `state_dir`. **A crash does not wedge the directory:** the lock is an operating-system file lock on `commy.lock`, which the system releases when the process ends however it ends; the file itself stays behind and is harmless (a test kills a lock-holding process and starts again on the same directory). **What it covers:** servers on the same machine using the same local directory. It is not checked across two hosts or on a network share, where file locks may not be honoured: never point two servers at one shared `state_dir`. A pre-existing server of an older version does not take the lock, so do not rely on the refusal across versions. New command `commy migrate-state` (see "Moving the state to fs-durable"). |
 | 0.35.0 | 0.35.5 (published) | nothing | 0.35.1: dependency refresh and an example; 0.35.2: a test seam; 0.35.3 to 0.35.5: tests and docs. No behaviour change. 0.34.7 and 0.34.8 (internal seam, docs, a parked CI workflow) change nothing for an operator either. |
+| 0.35.5 | 0.36.0 | check `expires_at` values | A permission whose `expires_at` is not a readable RFC 3339 timestamp (for example `2030-01-01T00:00:00Z`) is treated as expired and grants nothing; unset means no expiry. Before upgrading, read the `expires_at` of every stored permission and rewrite any that is not a timestamp. No setting changed. 0.36.0 is on `main` only until the daily publish. |
 
 ## Older releases (0.4.1 to 0.26.x)
 
