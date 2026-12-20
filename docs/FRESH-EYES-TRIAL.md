@@ -65,3 +65,14 @@ Installed 0.35.5 `commy`, development authentication off, `COMMY_AUTH_METHODS=ap
 - `commy-sdk-rust` 0.23.6 client built and run on Linux (WSL, Ubuntu 24.04) against `commy` running on Linux: API key (create service, second-member exchange `from-a`), JWT right and wrong, `basic` wrong password: as above. PASS. A WSL client could not reach the server running on Windows (localhost refused, the Windows host address hung), so the cross-OS pair was Windows client to Linux server (sixth run), not Linux client to Windows server.
 
 **Not run:** a certificate revoked by a CRL, `required` client authentication, the JWT or certificate path with a service-creating scope, macOS (no macOS host, not tested).
+
+### Tenth run, 2026-12-20 (CRL and required client authentication)
+
+Installed 0.35.5 `commy`, development authentication off, a throwaway CA made with `openssl`, two client certificates (`commy://acme/bob`, `commy://acme/carol`), one CRL revoking `carol`. By name:
+
+- Optional client authentication with `COMMY_TLS_CLIENT_CRL_PATH`: `bob` (not revoked) authenticated by mTLS; `carol` (revoked) was refused in the handshake with `received fatal alert: CertificateRevoked`; a client with no certificate and an API key authenticated and created a service (as `optional` documents). PASS.
+- `COMMY_TLS_CLIENT_AUTH=required`: a client with no certificate (API key) was refused in the handshake with `received fatal alert: CertificateRequired`; `bob` authenticated by mTLS; `bob`'s certificate plus an API key authenticated and created a service. PASS.
+
+The doc snippet that provisions a tenant is now compiled as a doctest on `FrameworkVerifier::from_env`.
+
+**Not run:** OCSP (documented as not done), reloading a CRL without a restart (documented as not done), macOS (no macOS host, not tested).
