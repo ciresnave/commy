@@ -15,7 +15,7 @@ Builds on **stable Rust** (no nightly features). Minimum supported Rust version:
 | Server (`commy` binary and library) | this crate, [github.com/ciresnave/commy](https://github.com/ciresnave/commy) |
 | Wire contract: messages, JSON Schema, golden vectors, Rust types | [`commy-wire`](https://crates.io/crates/commy-wire) |
 | Write detection (page-fault trapping, scan fallback) | [`dirty-ranges`](https://crates.io/crates/dirty-ranges) |
-| Rust SDK | `commy-sdk-rust` |
+| Rust SDK | [`commy-sdk-rust`](https://crates.io/crates/commy-sdk-rust) |
 
 ## What the server does
 
@@ -56,6 +56,26 @@ commy migrate-state --from <state_dir>   # dry run (it changes nothing without -
 As a library, `cargo add commy` and start the server from Rust: `examples/embedded_server.rs` is a complete, runnable
 example ([source](https://github.com/ciresnave/commy/blob/main/examples/embedded_server.rs); run it from a checkout of the repository or the unpacked crate with `cargo run --example embedded_server`, it does not run from a project that only depends on `commy`; copying it needs `tokio`, `tempfile` and `rcgen` as dependencies; it uses a throwaway certificate and development authentication, so it is for trying
 the protocol, not for deployment). [`docs/UPGRADING.md`](https://github.com/ciresnave/commy/blob/main/docs/UPGRADING.md) says what to do when moving between versions.
+
+A client, with the Rust SDK (`commy-sdk-rust = "0.23"` and `tokio` with the `full` feature; this snippet is the SDK's own README, which has the rest):
+
+```rust
+use commy_sdk_rust::{auth, Client};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::new("wss://localhost:9000");
+    client.connect().await?;
+    let session = client
+        .authenticate("my_tenant", auth::api_key("api_key_value".to_string()))
+        .await?;
+    let service_id = session.create_service("counters", 65_536).await?;
+    println!("created {service_id}");
+    Ok(())
+}
+```
+
+Not run against this server here: the tenant, the API key and the port are yours to supply.
 
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
 `state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`
