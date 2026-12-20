@@ -39,3 +39,13 @@ Same installed 0.35.5 binary and 0.23.6 SDK client, development authentication o
 - Other operating system: `cargo install commy --version 0.35.5 --locked` in WSL (Ubuntu 24.04, Rust 1.99.1) built and installed `commy` and `gen_certs`; `commy` ran there as a server (`State storage: fs`, development authentication) and the Windows client connected to it across WSL, authenticated, and did the second-member exchange (`from-a`). PASS for that server on Linux; the SDK client itself ran on Windows only.
 
 **Still not run:** a wrong and a right credential against a server with development authentication off (a tenant database must be provisioned first; queued), a `cargo test` on Linux, an SDK client on Linux, macOS.
+
+### Seventh run, 2026-12-20 (real credential check)
+
+Installed 0.35.5 `commy` with development authentication **off** (no `COMMY_ALLOW_DEV_AUTH`; the log had no development-authentication warning), `COMMY_AUTH_MASTER_SECRET` set. The tenant `acme` was provisioned with a small program in the unpacked crate that follows the code in `docs/AUTHENTICATION.md` (`FrameworkVerifier::from_env`, `SqliteStorage`, `register_user`, `create_api_key_with_role(.., "admin", ..)`); it compiled once the `from_env` error was mapped to a string (`SetupError` is not a `std::error::Error`, so `?` into `Box<dyn Error>` fails: the doc snippet does not say so). Results, by name:
+
+- right API key, tenant `acme`: authenticated and created a service. PASS.
+- wrong API key (the right one with its last character replaced by `x`), tenant `acme`: `authenticate REFUSED: Authentication failed`. PASS.
+- right key, tenant `other` that has no database: `authenticate REFUSED: Authentication failed`. PASS (matches "a tenant without a database is simply refused").
+
+**Still not run:** JWT, `basic` and `mtls` credentials; `cargo test` on Linux, an SDK client on Linux, macOS. The trial stays partial.
