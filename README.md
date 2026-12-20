@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Not run against this server here: the tenant, the API key and the port are yours to supply.
+Against a server with a self-signed certificate (the embedded example), add `.with_tls_root_pem(pem)` to the `Client`. Tried against `examples/embedded_server.rs` with development authentication; with a real server the tenant, the API key and the port are yours to supply.
 
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
 `state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`
