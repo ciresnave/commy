@@ -38,8 +38,8 @@ Everything below marked **ASSUMED** is an assumption, not a measurement or a dec
 |---|---|---|
 | A1 | Replication of registry and grants lives either in Synapse or in a Commy-owned log; the FAM to Synapse merge decides which. The interface in "Interface" below is written so either can fill it. | ASSUMED until the merge decides |
 | A2 | Replicated state is the registry, the grants operation log, and the bytes of each service; sessions, nonces, rotations in flight and sequence numbers are rebuilt by clients as after a restart (table above). | ASSUMED, from the table above, not tested across machines |
-| A3 | Downtime target for option 2: failover within 60 seconds of the primary being declared lost. | ASSUMED, to be confirmed by a consumer or CireSnave |
-| A4 | Data-loss target for option 2: at most the writes flushed in the last 5 seconds. | ASSUMED, to be confirmed by a consumer or CireSnave |
+| A3 | Downtime target for option 2: failover within 60 seconds of the primary being declared lost. | **Author's estimate, unmeasured**; ASSUMED, to be confirmed by a consumer or CireSnave; measurement M1 below |
+| A4 | Data-loss target for option 2: at most the writes flushed in the last 5 seconds. | **Author's estimate, unmeasured**; ASSUMED, to be confirmed by a consumer or CireSnave; measurement M2 below |
 | A5 | A local-mapping writer changes bytes without telling the server until it flushes, so no replication can promise more than the last flush. | ASSUMED, follows from the table above; not measured here |
 | A6 | One writer at a time is acceptable to every consumer (no consumer needs two active writers for the same service). | ASSUMED |
 
@@ -70,6 +70,27 @@ Commy would need, from that component and no more:
 4. a lease or fencing primitive, or a statement that the component has none and Commy must supply one.
 
 What Commy owns either way: applying the changes to its own PersistAnt state, deciding when a follower may serve, and refusing writes on a fenced primary.
+
+### The experiment that confirms or refutes A1 (written 2026-12-20, NOT run)
+
+A1 says replication of registry and grants can live in a component outside Commy (Synapse) and meet the four requirements in "Interface". It is confirmed only if that component, as it exists after the FAM to Synapse merge, does all of the following; each line is a check with a result that settles it.
+
+| # | Run | Confirms A1 if | Refutes A1 if |
+|---|---|---|---|
+| E1 | Append 10,000 numbered records from one writer; kill the writer's process with no warning at a random point; read the log from a second process. | The reader sees records 1..k in order with no gap, and every record the writer was told was acknowledged is among them. | A gap, a reorder, or an acknowledged record missing. |
+| E2 | Same, but kill the component's own process (not the writer) and restart it. | Same result as E1 after restart. | Acknowledged records lost across the component's restart. |
+| E3 | Two writers claim the lease; one pauses for longer than the lease time, then resumes and appends. | The resumed writer's append is refused (fencing). | The late append is accepted: no fencing, so Commy must supply its own. |
+| E4 | Ship a 64 KiB file with 100 changed ranges; read it on the follower. | The follower's bytes equal the source, byte for byte. | Any difference, or no way to ship ranges. |
+
+Until the merge ships something to run E1 to E4 against, nothing can be run: the experiment needs that component and cannot be run against today's Synapse without writing records into a shared service, so it was **not run** on 2026-12-20. A1 stays ASSUMED. A refutation of E3 alone does not refute A1: it moves fencing into Commy (the fourth line of "Interface").
+
+### Measurements for A3 and A4 (designed 2026-12-20, NOT run)
+
+Both need a prototype of the replication log from the previous section, which does not exist; they are measured before any option 2 code is called done.
+
+- **M1, failover time (A3).** One primary and one follower on one machine, 50 clients writing at 100 writes per second each. Kill the primary's process without warning at 100 random moments. Time from the kill to the first write a client gets acknowledged by the follower. Report the median, the 99th percentile and the maximum. A3 holds if the 99th percentile is 60 seconds or less.
+- **M2, data-loss window (A4).** Same set-up, each client writing an increasing counter and recording the last counter the primary acknowledged. After the kill and promotion, read every counter from the follower. Loss for a run is the highest acknowledged counter minus the highest counter the follower holds, converted to seconds of that client's writes. A4 holds if the worst of the 100 runs is 5 seconds or less. Repeat once with every client writing through a local mapping and flushing every 10 seconds (A5): the loss window then is expected to reach that flush interval, and the run says by how much.
+- Both repeat across machines before any number is quoted for deployment; a single machine hides network delay and partitions.
 
 ### Recommendation
 
