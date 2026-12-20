@@ -53,3 +53,15 @@ Installed 0.35.5 `commy` with development authentication **off** (no `COMMY_ALLO
 ### Eighth run, 2026-12-20 (Linux test suite)
 
 `cargo test --locked` of the repository at `ab4f86b` in WSL (Ubuntu 24.04, Rust 1.99.1, a separate target directory): 415 library tests passed and every integration test result line was `ok`, none failed. macOS: no macOS host, not tested.
+
+### Ninth run, 2026-12-20 (JWT, basic, mTLS, SDK on Linux)
+
+Installed 0.35.5 `commy`, development authentication off, `COMMY_AUTH_METHODS=api_key,jwt,basic,mtls`, `COMMY_TLS_CLIENT_AUTH=optional` with a throwaway CA, tenant `acme` provisioned (user `alice`, an admin API key, a JWT with scope `read` made with the framework's token manager). Results, by name:
+
+- JWT, right token, tenant `acme`: authenticated; creating a service was then refused (`Permission denied`), as the table in `docs/AUTHENTICATION.md` says for a token whose scope is `read`. PASS.
+- JWT with its last character changed: refused. Same token for tenant `other`: refused. PASS.
+- `basic`, user `alice` with the right password: authenticated; creating a service refused (no `service:create` scope). Wrong password: refused. Unknown user `mallory`: refused. PASS.
+- mTLS, a client certificate from the trusted CA naming `commy://acme/bob`, tenant `acme`: authenticated; creating a service refused (a certificate carries no tenant-level scope, as the doc says). Same certificate asking for tenant `other`: refused. No certificate: refused with `Mtls credentials need a client certificate`. A certificate from a CA the server does not trust (the server's own): the handshake was aborted. PASS.
+- `commy-sdk-rust` 0.23.6 client built and run on Linux (WSL, Ubuntu 24.04) against `commy` running on Linux: API key (create service, second-member exchange `from-a`), JWT right and wrong, `basic` wrong password: as above. PASS. A WSL client could not reach the server running on Windows (localhost refused, the Windows host address hung), so the cross-OS pair was Windows client to Linux server (sixth run), not Linux client to Windows server.
+
+**Not run:** a certificate revoked by a CRL, `required` client authentication, the JWT or certificate path with a service-creating scope, macOS (no macOS host, not tested).
