@@ -28,3 +28,14 @@ Run, per item (installed `commy` 0.35.5 from `cargo install --locked`, certifica
 - `commy migrate-state --from <copy of that state>` (server stopped, a copy, never the original): dry run printed `DRY RUN: nothing was written`, 4 records, 877 bytes; with `--apply` printed `WRITTEN: the target was re-read from disk and matches the source`, target `<copy>.durable`, source untouched. PASS.
 
 **Still not run:** a server started on the migrated `fs-durable` directory, real credential checking (this run used development authentication), local mapping, a second member receiving updates, another operating system. The trial is no longer limited to reading, but is still not complete.
+
+### Sixth run, 2026-12-20 (the items the fifth run left)
+
+Same installed 0.35.5 binary and 0.23.6 SDK client, development authentication on, state in scratch directories:
+
+- Server started on the migrated copy (`COMMY_STATE_STORAGE=fs-durable`, `COMMY_STATE_DIR=<copy>.durable`): its start line said `1 service(s) loaded, 0 skipped (file missing), 1 grant change(s) replayed`, and a client then created a new service. PASS.
+- Local mapping: `create_service`, `set_local_mapping(true)`, then `open_shared` returned a local mapping (not the remote mirror); a write of `mapped` was flushed and read back. PASS.
+- Second member: a second connection on the same tenant opened the service; the first member wrote `from-a` and flushed; the second member's `poll_shared_updates` returned true and `shared_read` returned `from-a`. PASS.
+- Other operating system: `cargo install commy --version 0.35.5 --locked` in WSL (Ubuntu 24.04, Rust 1.99.1) built and installed `commy` and `gen_certs`; `commy` ran there as a server (`State storage: fs`, development authentication) and the Windows client connected to it across WSL, authenticated, and did the second-member exchange (`from-a`). PASS for that server on Linux; the SDK client itself ran on Windows only.
+
+**Still not run:** a wrong and a right credential against a server with development authentication off (a tenant database must be provisioned first; queued), a `cargo test` on Linux, an SDK client on Linux, macOS.
