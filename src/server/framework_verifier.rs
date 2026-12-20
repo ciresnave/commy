@@ -167,6 +167,35 @@ impl FrameworkVerifier {
 
     /// As [`FrameworkVerifier::new`], reading the master secret from `COMMY_AUTH_MASTER_SECRET`.
     /// Fails if it is not set.
+    ///
+    /// The provisioning code of `docs/AUTHENTICATION.md` is compiled here (not run) so it cannot
+    /// rot; `SetupError` is a `std::error::Error`, so `?` works in a `Box<dyn Error>` function:
+    ///
+    /// ```no_run
+    /// use auth_framework::config::AuthConfig;
+    /// use auth_framework::storage::sqlite::SqliteStorage;
+    /// use auth_framework::AuthFramework;
+    /// use commy::server::framework_verifier::FrameworkVerifier;
+    /// use std::sync::Arc;
+    ///
+    /// async fn provision(dir: &std::path::Path) -> Result<String, Box<dyn std::error::Error>> {
+    ///     let v = FrameworkVerifier::from_env(dir)?;               // reads COMMY_AUTH_MASTER_SECRET
+    ///     let options = sqlx::sqlite::SqliteConnectOptions::new()
+    ///         .filename(v.database_path("acme"))
+    ///         .create_if_missing(true);
+    ///     let pool = sqlx::sqlite::SqlitePoolOptions::new().connect_with(options).await?;
+    ///     let storage = SqliteStorage::new(pool);
+    ///     storage.migrate().await?;
+    ///     let mut fw = AuthFramework::new_with_storage(
+    ///         AuthConfig::new().secret(v.tenant_secret("acme")),
+    ///         Arc::new(storage),
+    ///     );
+    ///     fw.initialize().await?;
+    ///     let user = fw.register_user("alice", "alice@example.com", "a strong password").await?;
+    ///     let api_key = fw.create_api_key_with_role(&user, "user", None).await?;   // roles: admin | user | api_user
+    ///     Ok(api_key)
+    /// }
+    /// ```
     pub fn from_env(dir: &Path) -> Result<Self, SetupError> {
         match std::env::var(MASTER_SECRET_ENV) {
             Ok(s) if !s.is_empty() => Self::new(dir, &s),

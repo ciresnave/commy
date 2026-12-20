@@ -3,7 +3,7 @@
 ## Unreleased (version to be allocated by pm-assist; dependency, docs)
 
 - **Dependencies:** `configurant` 0.14.x to 0.15.0 (`Cargo.toml` floor and `Cargo.lock`); no source change was needed.
-- **Added:** `commy::server::framework_verifier::SetupError` implements `std::error::Error`, so `?` converts it into a `Box<dyn Error>` (tested). Additive.
+- **Added:** `commy::server::framework_verifier::SetupError` implements `std::error::Error`, so `?` converts it into a `Box<dyn Error>` (tested; the provisioning code of `docs/AUTHENTICATION.md` is compiled as a doctest on `FrameworkVerifier::from_env`). Additive.
 - **Docs:** README client quick-start (with `commy-sdk-rust` linked), settings pointer, `migrate-state` wording, and how to run the embedded example; `docs/FRESH-EYES-TRIAL.md` records the 0.35.5 trial as partial; `docs/UPGRADING.md` brought up to 0.35.5.
 
 ## 0.36.0 - 2026-12-20 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
