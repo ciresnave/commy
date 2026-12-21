@@ -102,6 +102,18 @@ pub(crate) mod test_pki {
     }
 
     impl Ca {
+        /// The certificate as DER.
+        pub fn der(&self) -> Vec<u8> {
+            use rustls::pki_types::{pem::PemObject, CertificateDer};
+            CertificateDer::from_pem_slice(self.pem.as_bytes()).unwrap().as_ref().to_vec()
+        }
+
+        /// Sign `msg` with the CA key (the key type rcgen generates by default, DER signature).
+        pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
+            use rcgen::SigningKey;
+            self.key.sign(msg).unwrap()
+        }
+
         /// A CRL (PEM) signed by this CA revoking the certificates with these serials.
         pub fn crl_pem(&self, revoked: &[u64]) -> String {
             self.crl_pem_until(revoked, 2099)
@@ -142,6 +154,27 @@ pub(crate) mod test_pki {
         let key = KeyPair::generate().unwrap();
         let cert = params.self_signed(&key).unwrap();
         Ca { pem: cert.pem(), key, params }
+    }
+
+    impl Leaf {
+        /// Sign `msg` with this certificate's key (the key type rcgen generates by default, DER signature).
+        pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
+            use rcgen::SigningKey;
+            KeyPair::from_pem(&self.key_pem).unwrap().sign(msg).unwrap()
+        }
+    }
+
+    /// A certificate signed by `ca` that carries the OCSP-signing extended key usage (a delegated responder).
+    pub fn ocsp_signer(ca: &Ca) -> Leaf {
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::OcspSigning];
+        params.distinguished_name.push(rcgen::DnType::CommonName, "ocsp responder");
+        let serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
+        params.serial_number = Some(SerialNumber::from(serial));
+        let key = KeyPair::generate().unwrap();
+        let issuer = Issuer::new(ca.params.clone(), &ca.key);
+        let cert = params.signed_by(&key, &issuer).unwrap();
+        Leaf { cert_pem: cert.pem(), key_pem: key.serialize_pem(), der: cert.der().to_vec(), serial }
     }
 
     /// A certificate signed by `ca` with exactly these SANs (`dns:` or `uri:` prefixed).
