@@ -222,6 +222,9 @@ pub struct Server {
     /// Verifies the credentials in `Authenticate` (production). `None` with `dev_auth` off means
     /// nobody can authenticate. Development authentication ignores it.
     pub verifier: Option<std::sync::Arc<dyn server::verify::CredentialVerifier>>,
+    /// Asks a client certificate's OCSP responder whether it is revoked, for the `mtls` method (R44).
+    /// `None`: no check.
+    pub ocsp: Option<std::sync::Arc<server::ocsp::OcspChecker>>,
     /// Serialises "record a grant change, then apply it" so the log order is the applied order.
     grant_lock: std::sync::Mutex<()>,
 }
@@ -352,6 +355,7 @@ impl Server {
             audit_failures: std::sync::atomic::AtomicU64::new(0),
             persistence: None,
             verifier: None,
+            ocsp: None,
             grant_lock: std::sync::Mutex::new(()),
             max_service_size: std::env::var(MAX_SERVICE_SIZE_ENV)
                 .ok()

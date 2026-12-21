@@ -103,7 +103,15 @@ time and length are checked every that many seconds, and a changed, valid file r
 accepted from then on; connections already open are not touched. A changed file that cannot be used (missing,
 empty, unparsable, no CRL in it) leaves the list in force and is logged and audited as "client CRL reload
 rejected"; a list past its `nextUpdate` is still used and is reported once when it is loaded. Default 0: read once.
-Not done: OCSP (ROADMAP R44). Short-lived certificates are still the better first defence.
+**OCSP (off by default).** With `tls_client_ocsp = on`, a client that logs in with the `mtls` method has its certificate checked against the OCSP responder the certificate names (its authority information access), after the handshake and before the login is accepted; a client using another method pays nothing. It needs `tls_client_auth`, `tls_client_ca_path` and `tls_client_ocsp_hosts`.
+
+- **Privacy:** the query tells that responder which certificate serial just connected to this server.
+- **Which responders:** the address comes from the client's certificate, so only `http` and `https` addresses whose host is in `tls_client_ocsp_hosts` (exact match) are queried; an empty list is a start-up error, not permission. Addresses that resolve to a loopback, private-network or link-local address are refused, redirects are not followed, a query has one total time limit (`tls_client_ocsp_timeout_secs`, default 5) and its answer is read to at most 64 KiB; concurrent logins with one certificate share one query.
+- **What is believed:** an answer is accepted only when it is signed by the issuing CA or by a responder certificate that CA issued for OCSP signing, names the certificate asked about, and is within its `thisUpdate` and `nextUpdate`. Only `good` lets the login through; `revoked` refuses it.
+- **When the status cannot be established** (responder unreachable, unlisted, slow, an answer that does not verify, or `unknown`): `tls_client_ocsp_failure = hard` (the default) refuses the login; `soft` lets it through with a warning in the log and the audit trail.
+- **Cache:** a good or revoked answer is kept for `tls_client_ocsp_cache_secs` (default 3600) at most, and never past its `nextUpdate`.
+
+Short-lived certificates are still the better first defence.
 
 ## Not covered
 

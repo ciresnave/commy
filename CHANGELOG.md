@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** OCSP for client certificates, off by default (`tls_client_ocsp`, `tls_client_ocsp_hosts`, `tls_client_ocsp_failure`, `tls_client_ocsp_timeout_secs`, `tls_client_ocsp_cache_secs`): at an `mtls` login the certificate's responder is asked whether it is revoked; see `docs/AUTHENTICATION.md` for the rules that bound the query. `Server::ocsp`, `commy::server::ocsp`.
+- **Dependencies:** `x509-ocsp` **0.3.0-rc.1, a release candidate**, pinned exactly (`=0.3.0-rc.1`) because a candidate can change between candidates, and moved to the stable 0.3 when it is published; with it `x509-cert`, `httpant-client` and `rustls-webpki` are direct dependencies, and the lock gains 11 packages: `der`, `der_derive`, `flagset`, `httpant-client`, `httpant-core`, `pem-rfc7468`, `spki`, `tls_codec`, `tls_codec_derive`, `x509-cert` and `x509-ocsp` (measured with `git diff` of `Cargo.lock` against `main`).
+
 ## 0.37.0 - 2026-12-21 (allocated by pm-assist; additive, not breaking)
 
 - **Dependencies:** `configurant` 0.14.x to 0.15.0 (`Cargo.toml` floor and `Cargo.lock`); no source change was needed.
