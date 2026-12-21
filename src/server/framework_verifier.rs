@@ -57,6 +57,8 @@ impl std::fmt::Display for SetupError {
     }
 }
 
+impl std::error::Error for SetupError {}
+
 /// Derive a tenant's JWT secret: HKDF-SHA256 with the master secret as input keying material, a
 /// fixed salt naming this use, and the tenant id as `info`. Deterministic, so tokens survive a
 /// restart; different per tenant, so one tenant's tokens never verify for another.
@@ -165,6 +167,35 @@ impl FrameworkVerifier {
 
     /// As [`FrameworkVerifier::new`], reading the master secret from `COMMY_AUTH_MASTER_SECRET`.
     /// Fails if it is not set.
+    ///
+    /// The provisioning code of `docs/AUTHENTICATION.md` is compiled here (not run) so it cannot
+    /// rot; `SetupError` is a `std::error::Error`, so `?` works in a `Box<dyn Error>` function:
+    ///
+    /// ```no_run
+    /// use auth_framework::config::AuthConfig;
+    /// use auth_framework::storage::sqlite::SqliteStorage;
+    /// use auth_framework::AuthFramework;
+    /// use commy::server::framework_verifier::FrameworkVerifier;
+    /// use std::sync::Arc;
+    ///
+    /// async fn provision(dir: &std::path::Path) -> Result<String, Box<dyn std::error::Error>> {
+    ///     let v = FrameworkVerifier::from_env(dir)?;               // reads COMMY_AUTH_MASTER_SECRET
+    ///     let options = sqlx::sqlite::SqliteConnectOptions::new()
+    ///         .filename(v.database_path("acme"))
+    ///         .create_if_missing(true);
+    ///     let pool = sqlx::sqlite::SqlitePoolOptions::new().connect_with(options).await?;
+    ///     let storage = SqliteStorage::new(pool);
+    ///     storage.migrate().await?;
+    ///     let mut fw = AuthFramework::new_with_storage(
+    ///         AuthConfig::new().secret(v.tenant_secret("acme")),
+    ///         Arc::new(storage),
+    ///     );
+    ///     fw.initialize().await?;
+    ///     let user = fw.register_user("alice", "alice@example.com", "a strong password").await?;
+    ///     let api_key = fw.create_api_key_with_role(&user, "user", None).await?;   // roles: admin | user | api_user
+    ///     Ok(api_key)
+    /// }
+    /// ```
     pub fn from_env(dir: &Path) -> Result<Self, SetupError> {
         match std::env::var(MASTER_SECRET_ENV) {
             Ok(s) if !s.is_empty() => Self::new(dir, &s),
@@ -396,6 +427,21 @@ mod tests {
             .unwrap();
         let k = f.create_api_key_with_role(&id, role, ttl).await.unwrap();
         (id, k)
+    }
+
+    /// `?` turns a `SetupError` into a `Box<dyn Error>`, as the provisioning code in
+    /// `docs/AUTHENTICATION.md` does. (`SetupError` carries a message, not another error, so it has no `source`.)
+    fn create_in(dir: &std::path::Path, master: &str) -> Result<FrameworkVerifier, Box<dyn std::error::Error>> {
+        Ok(FrameworkVerifier::new(dir, master)?)
+    }
+
+    #[test]
+    fn a_setup_error_converts_into_a_boxed_error_with_its_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = create_in(dir.path(), "short").err().expect("a short master secret is refused");
+        assert!(e.to_string().contains("at least"), "{e}");
+        assert!(e.source().is_none());
+        assert!(create_in(dir.path(), MASTER).is_ok());
     }
 
     #[test]

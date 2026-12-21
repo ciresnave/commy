@@ -97,9 +97,13 @@ tenant has a database. The identity is the `client_id`. **A certificate carries 
 Revocation (R33): `tls_client_crl_path` is a PEM file of CRLs handed to the same verifier, so a client
 certificate listed in its issuer's CRL fails the handshake. Supply one CRL per trusted CA: with any CRL
 configured, rustls refuses a certificate whose issuer has none in the file (status unknown). The file is read
-once at start-up, so a new CRL needs a restart; a missing, empty or unparsable file, or a CRL path without
-`tls_client_auth`, stops start-up rather than leaving revocation off. Not done: OCSP, and reloading the CRL
-without a restart. Short-lived certificates are still the better first defence.
+at start-up; a missing, empty or unparsable file, or a CRL path without `tls_client_auth`, stops start-up
+rather than leaving revocation off. **Reload (R43):** with `tls_client_crl_reload_secs` above 0 the file's modified
+time and length are checked every that many seconds, and a changed, valid file replaces the list for connections
+accepted from then on; connections already open are not touched. A changed file that cannot be used (missing,
+empty, unparsable, no CRL in it) leaves the list in force and is logged and audited as "client CRL reload
+rejected"; a list past its `nextUpdate` is still used and is reported once when it is loaded. Default 0: read once.
+Not done: OCSP (ROADMAP R44). Short-lived certificates are still the better first defence.
 
 ## Not covered
 
