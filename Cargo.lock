@@ -650,6 +650,7 @@ dependencies = [
  "futures",
  "governor",
  "hkdf",
+ "httpant-client",
  "jiff",
  "memmap2",
  "persistant",
@@ -1565,6 +1566,38 @@ name = "http-range-header"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
+
+[[package]]
+name = "httpant-client"
+version = "0.10.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ea72fe040fd89ae1a1aec9be5c24c1eca0edce444379ab5e85115be46900c81"
+dependencies = [
+ "bytes",
+ "http-body",
+ "httpant-core",
+ "hyper",
+ "hyper-util",
+ "tokio",
+ "tower",
+]
+
+[[package]]
+name = "httpant-core"
+version = "0.10.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1688e382d0e674758b494c20be9264c9d99b16fa633798730b62e36e78ec34"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "thiserror",
+ "tower",
+]
 
 [[package]]
 name = "httparse"

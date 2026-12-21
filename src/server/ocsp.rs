@@ -195,6 +195,265 @@ pub fn verify_response(der: &[u8], issuer: &Certificate, id: &CertId, now: Syste
     }
 }
 
+/// The OCSP responder address a certificate names (its authority information access), if any.
+pub fn responder_url(cert_der: &[u8]) -> Option<String> {
+    use x509_parser::extensions::{GeneralName, ParsedExtension};
+    use x509_parser::prelude::{FromDer, X509Certificate};
+    let (_, cert) = X509Certificate::from_der(cert_der).ok()?;
+    for ext in cert.extensions() {
+        if let ParsedExtension::AuthorityInfoAccess(aia) = ext.parsed_extension() {
+            for d in &aia.accessdescs {
+                if d.access_method == x509_parser::oid_registry::OID_PKIX_ACCESS_DESCRIPTOR_OCSP {
+                    if let GeneralName::URI(u) = &d.access_location {
+                        return Some((*u).to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether Commy may query `url`: only `http` or `https`, no credentials in it, and a host that is on the
+/// allow-list (exact match, case ignored). The responder address is chosen by the client certificate, so
+/// this is the first of the guards against it aiming the server at something it should not reach.
+pub fn allowed_url(url: &str, hosts: &[String]) -> Result<(), String> {
+    use httpant_client::core::http::Uri;
+    let uri: Uri = url.parse().map_err(|_| "the responder address is not a valid URL".to_string())?;
+    match uri.scheme_str() {
+        Some("http") | Some("https") => {}
+        _ => return Err("the responder address is not an http or https URL".into()),
+    }
+    if uri.authority().map(|a| a.as_str().contains('@')).unwrap_or(true) {
+        return Err("the responder address carries credentials".into());
+    }
+    let host = uri.host().ok_or("the responder address has no host")?;
+    if !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+        return Err("the responder host is not on the allow-list".into());
+    }
+    Ok(())
+}
+
+/// The `nextUpdate` of the response that names `id`, if it gives one. Read only after the response verified.
+fn next_update_of(der: &[u8], id: &CertId) -> Option<SystemTime> {
+    let response = OcspResponse::from_der(der).ok()?;
+    let bytes = response.response_bytes?;
+    let basic = x509_ocsp::BasicOcspResponse::from_der(bytes.response.as_bytes()).ok()?;
+    let single = basic.tbs_response_data.responses.iter().find(|s| same_id(&s.cert_id, id))?;
+    single.next_update.as_ref().map(|t| t.0.to_system_time())
+}
+
+/// What the OCSP check is allowed to do.
+#[derive(Clone, Debug)]
+pub struct OcspSettings {
+    /// Responder host names a certificate may name (exact match). Never empty.
+    pub hosts: Vec<String>,
+    /// `false` (the default): a status that cannot be established refuses the login. `true`: it lets it through.
+    pub soft_fail: bool,
+    /// One total time for a query: connect, request and reading the answer.
+    pub timeout: Duration,
+    /// The longest a good or revoked answer is kept (and never past its `nextUpdate`).
+    pub cache_ttl: Duration,
+    /// The largest response read, in bytes.
+    pub max_response: usize,
+    /// Refuse responders that resolve to a loopback, private or link-local address (leave on; tests turn it off).
+    pub refuse_private: bool,
+}
+
+impl OcspSettings {
+    /// The defaults for `hosts`. An empty list is an error: "no list" must never mean "any host".
+    pub fn new(hosts: Vec<String>, soft_fail: bool) -> Result<Self, String> {
+        if hosts.is_empty() {
+            return Err("tls_client_ocsp needs tls_client_ocsp_hosts: at least one responder host name".into());
+        }
+        Ok(OcspSettings {
+            hosts,
+            soft_fail,
+            timeout: Duration::from_secs(5),
+            cache_ttl: Duration::from_secs(3600),
+            max_response: 64 * 1024,
+            refuse_private: true,
+        })
+    }
+}
+
+/// What the check decided for one client certificate.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The responder says good.
+    Allowed,
+    /// The status could not be established and `soft_fail` lets the login through; the text says why.
+    AllowedUnchecked(String),
+    /// Refused; the text says why (for the audit trail, never for the client).
+    Refused(String),
+}
+
+type Key = (Vec<u8>, Vec<u8>);
+const CACHE_LIMIT: usize = 4096;
+
+/// Asks a certificate's OCSP responder whether it is revoked, and remembers the answer.
+pub struct OcspChecker {
+    client: httpant_client::Client,
+    settings: OcspSettings,
+    issuers: Vec<Certificate>,
+    cache: std::sync::Mutex<std::collections::HashMap<Key, (SystemTime, OcspStatus)>>,
+    gates: std::sync::Mutex<std::collections::HashMap<Key, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    queries: std::sync::atomic::AtomicUsize,
+}
+
+impl OcspChecker {
+    /// `issuers` are the CA certificates that sign client certificates (the `client_ca_path` file).
+    pub fn new(settings: OcspSettings, issuers: Vec<Certificate>) -> Result<Self, String> {
+        let client = httpant_client::Client::builder()
+            .connect_timeout(settings.timeout)
+            .timeout(settings.timeout)
+            .read_timeout(settings.timeout)
+            .follow_redirects(0)
+            .refuse_private_addresses(settings.refuse_private)
+            .build()
+            .map_err(|e| format!("cannot build the OCSP client: {e}"))?;
+        Ok(OcspChecker {
+            client,
+            settings,
+            issuers,
+            cache: Default::default(),
+            gates: Default::default(),
+            queries: Default::default(),
+        })
+    }
+
+    /// As [`OcspChecker::new`], reading the issuers from the PEM file of trusted client CAs.
+    pub fn from_ca_file(settings: OcspSettings, path: &str) -> Result<Self, String> {
+        use rustls::pki_types::{pem::PemObject, CertificateDer};
+        let mut issuers = Vec::new();
+        for der in CertificateDer::pem_file_iter(path).map_err(|e| format!("cannot read {path}: {e}"))? {
+            let der = der.map_err(|e| format!("cannot read {path}: {e}"))?;
+            issuers.push(Certificate::from_der(der.as_ref()).map_err(|e| format!("bad CA certificate in {path}: {e}"))?);
+        }
+        Self::new(settings, issuers)
+    }
+
+    /// How many queries have gone to a responder (not counting answers served from the cache).
+    pub fn queries(&self) -> usize {
+        self.queries.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Decide whether the client certificate `leaf_der` may log in.
+    pub async fn check(&self, leaf_der: &[u8]) -> Outcome {
+        match self.status_of(leaf_der).await {
+            OcspStatus::Good => Outcome::Allowed,
+            OcspStatus::Revoked => Outcome::Refused("the responder says the certificate is revoked".into()),
+            OcspStatus::Unknown(why) if self.settings.soft_fail => Outcome::AllowedUnchecked(why),
+            OcspStatus::Unknown(why) => Outcome::Refused(why),
+        }
+    }
+
+    fn cached(&self, key: &Key) -> Option<OcspStatus> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        match cache.get(key) {
+            Some((until, status)) if *until > SystemTime::now() => Some(match status {
+                OcspStatus::Good => OcspStatus::Good,
+                OcspStatus::Revoked => OcspStatus::Revoked,
+                OcspStatus::Unknown(w) => OcspStatus::Unknown(w.clone()),
+            }),
+            Some(_) => {
+                cache.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    async fn status_of(&self, leaf_der: &[u8]) -> OcspStatus {
+        let Ok(leaf) = Certificate::from_der(leaf_der) else { return unknown("the client certificate cannot be read") };
+        let Some(issuer) = self.issuers.iter().find(|i| i.tbs_certificate().subject() == leaf.tbs_certificate().issuer())
+        else {
+            return unknown("none of the trusted CAs issued this certificate");
+        };
+        let id = match cert_id(issuer, &leaf) {
+            Ok(id) => id,
+            Err(e) => return unknown(e),
+        };
+        let key: Key = (id.issuer_key_hash.as_bytes().to_vec(), id.serial_number.as_bytes().to_vec());
+        if let Some(status) = self.cached(&key) {
+            return status;
+        }
+        // One query at a time per certificate: the others wait here and then read the cache.
+        let gate = {
+            let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+            if gates.len() >= CACHE_LIMIT {
+                gates.clear();
+            }
+            gates.entry(key.clone()).or_default().clone()
+        };
+        let _turn = gate.lock().await;
+        if let Some(status) = self.cached(&key) {
+            return status;
+        }
+        let Some(url) = responder_url(leaf_der) else { return unknown("the certificate names no OCSP responder") };
+        if let Err(why) = allowed_url(&url, &self.settings.hosts) {
+            return unknown(why);
+        }
+        let request = match request_der(id.clone()) {
+            Ok(r) => r,
+            Err(e) => return unknown(e),
+        };
+        self.queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let body = match self.query(&url, request).await {
+            Ok(b) => b,
+            Err(why) => return unknown(why),
+        };
+        let now = SystemTime::now();
+        let status = verify_response(&body, issuer, &id, now);
+        if !matches!(status, OcspStatus::Unknown(_)) {
+            let mut until = now + self.settings.cache_ttl;
+            if let Some(next) = next_update_of(&body, &id) {
+                until = until.min(next);
+            }
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(
+                key,
+                (until, match &status {
+                    OcspStatus::Good => OcspStatus::Good,
+                    _ => OcspStatus::Revoked,
+                }),
+            );
+        }
+        status
+    }
+
+    /// POST the request and read at most `max_response` bytes, all within the one total timeout.
+    async fn query(&self, url: &str, request: Vec<u8>) -> Result<Vec<u8>, String> {
+        let work = async {
+            let response = self
+                .client
+                .post(url)
+                .header("content-type", "application/ocsp-request")
+                .header("accept", "application/ocsp-response")
+                .body(request)
+                .send()
+                .await
+                .map_err(|e| format!("the responder could not be reached ({e})"))?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(format!("the responder answered HTTP {}", status.as_u16()));
+            }
+            let body = response
+                .bytes_limited(self.settings.max_response)
+                .await
+                .map_err(|e| format!("the responder's answer could not be read ({e})"))?;
+            Ok(body.to_vec())
+        };
+        match tokio::time::timeout(self.settings.timeout, work).await {
+            Ok(r) => r,
+            Err(_) => Err("the responder did not answer in time".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +631,293 @@ mod tests {
         let parsed = OcspRequest::from_der(&der).unwrap();
         assert_eq!(parsed.tbs_request.request_list.len(), 1);
         assert!(same_id(&parsed.tbs_request.request_list[0].req_cert, &w.id));
+    }
+
+    // ---- the query side: a local responder, and the rules that bound it ----
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn http(status: &str, extra: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {status}\r\n{extra}content-type: application/ocsp-response\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    struct Responder {
+        port: u16,
+        hits: Arc<AtomicUsize>,
+    }
+
+    /// A one-purpose http server on 127.0.0.1: counts requests, waits `delay`, sends `reply`.
+    async fn responder(reply: Vec<u8>, delay: Duration) -> Responder {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let reply = reply.clone();
+                let counted = counted.clone();
+                tokio::spawn(async move {
+                    let mut seen = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let Ok(n) = sock.read(&mut buf).await else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        seen.extend_from_slice(&buf[..n]);
+                        if let Some(end) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&seen[..end]).to_lowercase();
+                            let want = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                                .unwrap_or(0);
+                            if seen.len() >= end + 4 + want {
+                                break;
+                            }
+                        }
+                    }
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(delay).await;
+                    let _ = sock.write_all(&reply).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        Responder { port, hits }
+    }
+
+    struct Setup {
+        w: World,
+        leaf_der: Vec<u8>,
+        good: Vec<u8>,
+    }
+
+    /// A client certificate whose responder is `url`, and a signed `good` answer for it.
+    fn setup(url: &str) -> Setup {
+        let ca = ca("client ca");
+        let subject = crate::server::mtls::test_pki::leaf_with_responder(&ca, &["uri:commy://acme/alice"], url);
+        let issuer = cert(&ca.der());
+        let id = cert_id(&issuer, &cert(&subject.der)).unwrap();
+        let good = response(&issuer, &id, CertStatus::good(), -60, Some(3600), &|m| ca.sign(m), None);
+        let leaf_der = subject.der.clone();
+        Setup { w: World { ca, issuer, subject, id }, leaf_der, good }
+    }
+
+    fn checker(s: &Setup, hosts: &[&str], tweak: impl FnOnce(&mut OcspSettings)) -> OcspChecker {
+        let mut settings = OcspSettings::new(hosts.iter().map(|h| h.to_string()).collect(), false).unwrap();
+        settings.refuse_private = false;
+        tweak(&mut settings);
+        OcspChecker::new(settings, vec![s.w.issuer.clone()]).unwrap()
+    }
+
+    fn refused(o: &Outcome) -> bool {
+        matches!(o, Outcome::Refused(_))
+    }
+
+    /// A certificate that names a responder serving `reply_for(setup)`: the port is chosen first.
+    async fn served(
+        reply_for: impl FnOnce(&Setup) -> Vec<u8>,
+        delay: Duration,
+    ) -> (Setup, Responder) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let s = setup(&format!("http://127.0.0.1:{port}/"));
+        let reply = reply_for(&s);
+        drop(listener);
+        // Rebind the same port for the real responder.
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let reply = reply.clone();
+                let counted = counted.clone();
+                tokio::spawn(async move {
+                    let mut seen = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let Ok(n) = sock.read(&mut buf).await else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        seen.extend_from_slice(&buf[..n]);
+                        if let Some(end) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&seen[..end]).to_lowercase();
+                            let want = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                                .unwrap_or(0);
+                            if seen.len() >= end + 4 + want {
+                                break;
+                            }
+                        }
+                    }
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(delay).await;
+                    let _ = sock.write_all(&reply).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (s, Responder { port, hits })
+    }
+
+    #[tokio::test]
+    async fn a_good_answer_lets_the_login_through_and_is_remembered() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let c = checker(&s, &["127.0.0.1"], |_| {});
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(c.queries(), 1, "the second login is answered from the cache");
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_revoked_answer_refuses_the_login() {
+        let (s, _r) = served(
+            |s| {
+                let info = x509_ocsp::RevokedInfo { revocation_time: at(-3600), revocation_reason: None };
+                let der = response(&s.w.issuer, &s.w.id, CertStatus::revoked(info), -60, Some(3600), &|m| s.w.ca.sign(m), None);
+                http("200 OK", "", &der)
+            },
+            Duration::ZERO,
+        )
+        .await;
+        let c = checker(&s, &["127.0.0.1"], |_| {});
+        assert!(refused(&c.check(&s.leaf_der).await));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_answer_refuses_unless_soft_fail_is_chosen() {
+        let (s, _r) = served(
+            |s| {
+                let der = response(&s.w.issuer, &s.w.id, CertStatus::unknown(), -60, Some(3600), &|m| s.w.ca.sign(m), None);
+                http("200 OK", "", &der)
+            },
+            Duration::ZERO,
+        )
+        .await;
+        let hard = checker(&s, &["127.0.0.1"], |_| {});
+        assert!(refused(&hard.check(&s.leaf_der).await));
+        let soft = checker(&s, &["127.0.0.1"], |o| o.soft_fail = true);
+        assert!(matches!(soft.check(&s.leaf_der).await, Outcome::AllowedUnchecked(_)));
+    }
+
+    #[tokio::test]
+    async fn a_responder_that_does_not_answer_is_cut_off_at_the_timeout() {
+        let (s, _r) = served(|s| http("200 OK", "", &s.good), Duration::from_secs(5)).await;
+        let c = checker(&s, &["127.0.0.1"], |o| o.timeout = Duration::from_millis(400));
+        let started = std::time::Instant::now();
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert!(started.elapsed() < Duration::from_secs(3), "waited {:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_responder_host_that_is_not_on_the_list_is_never_contacted() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let c = checker(&s, &["responder.example"], |_| {});
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert_eq!(r.hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_loopback_responder_is_refused_even_when_it_is_on_the_list() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        // refuse_private left at its default (on)
+        let mut settings = OcspSettings::new(vec!["127.0.0.1".into()], false).unwrap();
+        assert!(settings.refuse_private);
+        settings.timeout = Duration::from_secs(2);
+        let c = OcspChecker::new(settings, vec![s.w.issuer.clone()]).unwrap();
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert_eq!(r.hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_a_private_address_is_refused() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let s = setup(&format!("http://localhost:{port}/"));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((_sock, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let c = OcspChecker::new(OcspSettings::new(vec!["localhost".into()], false).unwrap(), vec![s.w.issuer.clone()]).unwrap();
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing connected to the private address");
+    }
+
+    #[test]
+    fn only_http_and_https_urls_without_credentials_are_queried() {
+        let hosts = vec!["ocsp.example".to_string()];
+        assert!(allowed_url("http://ocsp.example/x", &hosts).is_ok());
+        assert!(allowed_url("https://OCSP.example:8443/x", &hosts).is_ok());
+        assert!(allowed_url("ftp://ocsp.example/x", &hosts).is_err());
+        assert!(allowed_url("file:///etc/passwd", &hosts).is_err());
+        assert!(allowed_url("http://user:pw@ocsp.example/x", &hosts).is_err());
+        assert!(allowed_url("http://ocsp.example.evil/x", &hosts).is_err());
+        assert!(allowed_url("not a url", &hosts).is_err());
+    }
+
+    #[test]
+    fn an_empty_host_list_is_an_error_not_permission() {
+        assert!(OcspSettings::new(Vec::new(), false).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed() {
+        let target = responder(http("200 OK", "", b"x"), Duration::ZERO).await;
+        let location = format!("location: http://127.0.0.1:{}/\r\n", target.port);
+        let (s, first) = served(move |_| http("302 Found", &location, b""), Duration::ZERO).await;
+        let c = checker(&s, &["127.0.0.1"], |_| {});
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert_eq!(first.hits.load(Ordering::SeqCst), 1);
+        assert_eq!(target.hits.load(Ordering::SeqCst), 0, "the redirect target was never contacted");
+    }
+
+    #[tokio::test]
+    async fn a_response_over_the_size_cap_is_refused() {
+        let (s, _r) = served(|_| http("200 OK", "", &vec![0x30u8; 200_000]), Duration::ZERO).await;
+        let c = checker(&s, &["127.0.0.1"], |_| {});
+        assert!(refused(&c.check(&s.leaf_der).await));
+    }
+
+    #[tokio::test]
+    async fn ten_logins_with_one_certificate_make_one_query() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::from_millis(300)).await;
+        let c = Arc::new(checker(&s, &["127.0.0.1"], |_| {}));
+        let mut tasks = Vec::new();
+        for _ in 0..10 {
+            let c = c.clone();
+            let der = s.leaf_der.clone();
+            tasks.push(tokio::spawn(async move { c.check(&der).await }));
+        }
+        for t in tasks {
+            assert_eq!(t.await.unwrap(), Outcome::Allowed);
+        }
+        assert_eq!(c.queries(), 1);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_certificate_no_trusted_ca_issued_is_refused_without_a_query() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let mut settings = OcspSettings::new(vec!["127.0.0.1".into()], false).unwrap();
+        settings.refuse_private = false;
+        let c = OcspChecker::new(settings, Vec::new()).unwrap();
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert_eq!(r.hits.load(Ordering::SeqCst), 0);
     }
 }

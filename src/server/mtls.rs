@@ -164,6 +164,38 @@ pub(crate) mod test_pki {
         }
     }
 
+    /// A certificate signed by `ca` whose authority information access names `url` as its OCSP responder.
+    /// `url` must be under 100 bytes (the extension is written with short-form lengths).
+    pub fn leaf_with_responder(ca: &Ca, sans: &[&str], url: &str) -> Leaf {
+        assert!(url.len() < 100);
+        let u = url.as_bytes();
+        let oid = [0x06u8, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01];
+        let mut desc = oid.to_vec();
+        desc.push(0x86);
+        desc.push(u.len() as u8);
+        desc.extend_from_slice(u);
+        let mut inner = vec![0x30, desc.len() as u8];
+        inner.extend(desc);
+        let mut aia = vec![0x30, inner.len() as u8];
+        aia.extend(inner);
+        let names = sans
+            .iter()
+            .map(|s| match s.split_once(':').unwrap() {
+                ("uri", n) => SanType::URI(n.try_into().unwrap()),
+                _ => panic!("bad san {s}"),
+            })
+            .collect::<Vec<_>>();
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        params.subject_alt_names = names;
+        params.custom_extensions.push(rcgen::CustomExtension::from_oid_content(&[1, 3, 6, 1, 5, 5, 7, 1, 1], aia));
+        let serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
+        params.serial_number = Some(SerialNumber::from(serial));
+        let key = KeyPair::generate().unwrap();
+        let issuer = Issuer::new(ca.params.clone(), &ca.key);
+        let cert = params.signed_by(&key, &issuer).unwrap();
+        Leaf { cert_pem: cert.pem(), key_pem: key.serialize_pem(), der: cert.der().to_vec(), serial }
+    }
+
     /// A certificate signed by `ca` that carries the OCSP-signing extended key usage (a delegated responder).
     pub fn ocsp_signer(ca: &Ca) -> Leaf {
         let mut params = CertificateParams::new(vec![]).unwrap();
