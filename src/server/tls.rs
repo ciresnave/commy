@@ -66,6 +66,91 @@ pub enum ClientAuth {
     Required,
 }
 
+/// The files a TLS configuration with client certificates and a CRL is built from, kept so it can be
+/// rebuilt when the CRL file changes (R43).
+#[derive(Clone, Debug)]
+pub struct TlsSources {
+    pub cert: std::path::PathBuf,
+    pub key: std::path::PathBuf,
+    pub client_ca: std::path::PathBuf,
+    pub mode: ClientAuth,
+    pub crl: std::path::PathBuf,
+}
+
+/// What one check of the CRL file did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReloadOutcome {
+    /// The file is as it was at the last check (changed or not, it was not tried again).
+    Unchanged,
+    /// A new list is in force for connections accepted from now on. `stale` is true when a CRL in it
+    /// names a `nextUpdate` that has passed (rustls does not refuse such a list; it is only reported).
+    Reloaded { stale: bool },
+    /// The file changed but could not be used; the previous list stays in force. The reason is given.
+    Kept(String),
+}
+
+/// A server TLS configuration whose client CRL is re-read when the file changes (R43). Connections
+/// already open are not touched; a failed re-read never replaces the list in force.
+pub struct ReloadableTls {
+    current: std::sync::RwLock<Arc<ServerConfig>>,
+    sources: TlsSources,
+    last_seen: std::sync::Mutex<Option<Option<(std::time::SystemTime, u64)>>>,
+}
+
+impl ReloadableTls {
+    /// `initial` must have been built from `sources`.
+    pub fn new(initial: Arc<ServerConfig>, sources: TlsSources) -> Self {
+        let seen = Self::stat(&sources.crl);
+        Self { current: std::sync::RwLock::new(initial), sources, last_seen: std::sync::Mutex::new(Some(seen)) }
+    }
+
+    fn stat(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    }
+
+    /// The configuration for the next connection.
+    pub fn current(&self) -> Arc<ServerConfig> {
+        self.current.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Look at the CRL file once; rebuild and swap if it changed since the last look and the rebuilt
+    /// configuration is valid (a missing, empty or unreadable file is refused by the same checks as at
+    /// start-up, so the list in force is never replaced by an empty one).
+    pub fn poll(&self) -> ReloadOutcome {
+        let now = Self::stat(&self.sources.crl);
+        {
+            let mut seen = self.last_seen.lock().unwrap_or_else(|e| e.into_inner());
+            if *seen == Some(now) {
+                return ReloadOutcome::Unchanged;
+            }
+            *seen = Some(now);
+        }
+        let s = &self.sources;
+        match TlsConfiguration::from_files_with_client_auth_and_crl(&s.cert, &s.key, &s.client_ca, s.mode, Some(&s.crl)) {
+            Err(e) => ReloadOutcome::Kept(e.to_string()),
+            Ok(c) => {
+                *self.current.write().unwrap_or_else(|e| e.into_inner()) = c.config;
+                ReloadOutcome::Reloaded { stale: crl_is_stale(&s.crl) }
+            }
+        }
+    }
+}
+
+/// Whether any CRL in the PEM file has a `nextUpdate` in the past. A file that cannot be read or
+/// parsed here is not stale (the caller has already built a configuration from it).
+pub fn crl_is_stale(path: &Path) -> bool {
+    use x509_parser::prelude::FromDer;
+    let now = x509_parser::time::ASN1Time::now();
+    let Ok(iter) = rustls::pki_types::CertificateRevocationListDer::pem_file_iter(path) else { return false };
+    iter.flatten().any(|der| {
+        x509_parser::revocation_list::CertificateRevocationList::from_der(der.as_ref())
+            .ok()
+            .and_then(|(_, crl)| crl.next_update())
+            .is_some_and(|next| next < now)
+    })
+}
+
 /// Loads and validates TLS certificates and keys
 pub struct TlsConfiguration {
     /// The loaded Rustls ServerConfig
@@ -406,8 +491,12 @@ mod tests {
 
         /// Run one handshake; the server's result and the peer's leaf certificate it saw.
         async fn handshake(s: &Setup, client_cert: Option<&Leaf>) -> Result<Option<Vec<u8>>, String> {
+            handshake_with(s.config.clone(), &s.server_ca, client_cert).await
+        }
+
+        async fn handshake_with(config: Arc<ServerConfig>, server_ca: &Ca, client_cert: Option<&Leaf>) -> Result<Option<Vec<u8>>, String> {
             let mut roots = rustls::RootCertStore::empty();
-            for c in CertificateDer::pem_slice_iter(s.server_ca.pem.as_bytes()) {
+            for c in CertificateDer::pem_slice_iter(server_ca.pem.as_bytes()) {
                 roots.add(c.unwrap()).unwrap();
             }
             let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -425,7 +514,7 @@ mod tests {
                 None => builder.with_no_client_auth(),
             };
             let (c_end, s_end) = tokio::io::duplex(64 * 1024);
-            let acceptor = tokio_rustls::TlsAcceptor::from(s.config.clone());
+            let acceptor = tokio_rustls::TlsAcceptor::from(config);
             let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
             let server = async move {
                 let mut tls = acceptor.accept(s_end).await.map_err(|e| e.to_string())?;
@@ -498,6 +587,130 @@ mod tests {
                 assert_eq!(seen, valid.der, "{mode:?}: control, a certificate not in the CRL is accepted");
                 assert!(handshake(&s, Some(&revoked)).await.is_err(), "{mode:?}: the revoked certificate must fail");
             }
+        }
+
+        // ── reloading the CRL while serving (R43) ────────────────────────────────────────────────
+
+        /// A reloadable configuration over a directory holding a CA, two leaves and a CRL revoking nobody.
+        struct Live {
+            dir: tempfile::TempDir,
+            tls: ReloadableTls,
+            server_ca: Ca,
+            client_ca: Ca,
+            a: Leaf,
+            b: Leaf,
+        }
+
+        impl Live {
+            fn new(mode: ClientAuth) -> Live {
+                let server_ca = ca("server ca");
+                let client_ca = ca("client ca");
+                let server = leaf(&server_ca, &["dns:localhost"]);
+                let a = leaf(&client_ca, &["uri:commy://acme/alice"]);
+                let b = leaf(&client_ca, &["uri:commy://acme/bob"]);
+                let dir = tempfile::tempdir().unwrap();
+                let p = |n: &str| dir.path().join(n);
+                std::fs::write(p("cert.pem"), &server.cert_pem).unwrap();
+                std::fs::write(p("key.pem"), &server.key_pem).unwrap();
+                std::fs::write(p("ca.pem"), &client_ca.pem).unwrap();
+                std::fs::write(p("crl.pem"), client_ca.crl_pem(&[])).unwrap();
+                let sources = TlsSources { cert: p("cert.pem"), key: p("key.pem"), client_ca: p("ca.pem"), mode, crl: p("crl.pem") };
+                let config = TlsConfiguration::from_files_with_client_auth_and_crl(
+                    &sources.cert, &sources.key, &sources.client_ca, mode, Some(&sources.crl),
+                )
+                .unwrap()
+                .config;
+                Live { tls: ReloadableTls::new(config, sources), dir, server_ca, client_ca, a, b }
+            }
+
+            fn write_crl(&self, contents: &str) {
+                std::fs::write(self.dir.path().join("crl.pem"), contents).unwrap();
+            }
+
+            async fn accepted(&self, l: &Leaf) -> bool {
+                handshake_with(self.tls.current(), &self.server_ca, Some(l)).await.is_ok()
+            }
+        }
+
+        #[tokio::test]
+        async fn a_certificate_revoked_while_the_server_runs_is_refused_on_the_next_handshake() {
+            for mode in [ClientAuth::Required, ClientAuth::Optional] {
+                let live = Live::new(mode);
+                assert!(live.accepted(&live.a).await, "{mode:?}: control, accepted before the change");
+                assert_eq!(live.tls.poll(), ReloadOutcome::Unchanged, "{mode:?}: nothing changed yet");
+                live.write_crl(&live.client_ca.crl_pem(&[live.a.serial]));
+                assert_eq!(live.tls.poll(), ReloadOutcome::Reloaded { stale: false }, "{mode:?}");
+                assert!(!live.accepted(&live.a).await, "{mode:?}: the revoked certificate must now fail");
+                assert!(live.accepted(&live.b).await, "{mode:?}: a certificate not in the list is still accepted");
+                assert_eq!(live.tls.poll(), ReloadOutcome::Unchanged, "{mode:?}: the same file is not tried twice");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_connection_open_before_the_reload_keeps_working_after_it() {
+            let live = Live::new(ClientAuth::Required);
+            // Complete a handshake on the list in force, keep the connection open across the reload.
+            let mut roots = rustls::RootCertStore::empty();
+            for c in CertificateDer::pem_slice_iter(live.server_ca.pem.as_bytes()) {
+                roots.add(c.unwrap()).unwrap();
+            }
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let client_config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_client_auth_cert(
+                    CertificateDer::pem_slice_iter(live.a.cert_pem.as_bytes()).collect::<Result<_, _>>().unwrap(),
+                    PrivateKeyDer::from_pem_slice(live.a.key_pem.as_bytes()).unwrap(),
+                )
+                .unwrap();
+            let (c_end, s_end) = tokio::io::duplex(64 * 1024);
+            let acceptor = tokio_rustls::TlsAcceptor::from(live.tls.current());
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+            let (server, client) = tokio::join!(acceptor.accept(s_end), connector.connect("localhost".try_into().unwrap(), c_end));
+            let (mut server, mut client) = (server.unwrap(), client.unwrap());
+            // The reload revokes that very certificate.
+            live.write_crl(&live.client_ca.crl_pem(&[live.a.serial]));
+            assert_eq!(live.tls.poll(), ReloadOutcome::Reloaded { stale: false });
+            assert!(!live.accepted(&live.a).await, "control: a new handshake with it now fails");
+            client.write_all(b"still here").await.unwrap();
+            let mut buf = [0u8; 10];
+            server.read_exact(&mut buf).await.unwrap();
+            assert_eq!(&buf, b"still here", "the open connection is untouched");
+        }
+
+        #[tokio::test]
+        async fn a_replacement_file_that_cannot_be_used_changes_nothing() {
+            let live = Live::new(ClientAuth::Required);
+            live.write_crl(&live.client_ca.crl_pem(&[live.a.serial]));
+            assert_eq!(live.tls.poll(), ReloadOutcome::Reloaded { stale: false });
+            assert!(!live.accepted(&live.a).await, "control: the revocation is in force");
+            for (what, bytes) in [
+                ("garbled", "-----BEGIN X509 CRL-----\nnot base64 at all\n-----END X509 CRL-----\n".to_string()),
+                ("empty", String::new()),
+                ("not a list", "hello".to_string()),
+            ] {
+                live.write_crl(&bytes);
+                assert!(matches!(live.tls.poll(), ReloadOutcome::Kept(_)), "{what}");
+                assert!(!live.accepted(&live.a).await, "{what}: the revocation must still be in force");
+                assert!(live.accepted(&live.b).await, "{what}: and the others still accepted");
+            }
+            std::fs::remove_file(live.dir.path().join("crl.pem")).unwrap();
+            assert!(matches!(live.tls.poll(), ReloadOutcome::Kept(_)), "a deleted file");
+            assert!(!live.accepted(&live.a).await, "a deleted file: the revocation must still be in force");
+            // and a good file afterwards is taken again
+            live.write_crl(&live.client_ca.crl_pem(&[]));
+            assert_eq!(live.tls.poll(), ReloadOutcome::Reloaded { stale: false });
+            assert!(live.accepted(&live.a).await, "the new list names nobody");
+        }
+
+        #[test]
+        fn a_list_past_its_next_update_is_reloaded_and_reported_stale() {
+            let live = Live::new(ClientAuth::Required);
+            live.write_crl(&live.client_ca.crl_pem_until(&[], 2021));
+            assert_eq!(live.tls.poll(), ReloadOutcome::Reloaded { stale: true });
+            live.write_crl(&live.client_ca.crl_pem_until(&[live.b.serial], 2099));
+            assert_eq!(live.tls.poll(), ReloadOutcome::Reloaded { stale: false }, "control: a list in date");
         }
 
         #[tokio::test]

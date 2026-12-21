@@ -642,7 +642,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "commy"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "auth-framework",
  "commy-wire",
@@ -699,9 +699,9 @@ dependencies = [
 
 [[package]]
 name = "configurant"
-version = "0.14.8"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63f85a1e010830932e8ec2b9bbf2dafc0990fdcc11e1bf9c64289541171a345e"
+checksum = "0fca107acfcf8e1d5b18a62c3ff58379074e0e0c9f9af7bf2e4bb29d1f2d3da6"
 dependencies = [
  "clap",
  "redactant",

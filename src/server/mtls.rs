@@ -104,10 +104,15 @@ pub(crate) mod test_pki {
     impl Ca {
         /// A CRL (PEM) signed by this CA revoking the certificates with these serials.
         pub fn crl_pem(&self, revoked: &[u64]) -> String {
+            self.crl_pem_until(revoked, 2099)
+        }
+
+        /// As [`Ca::crl_pem`], with `nextUpdate` on 1 January of `next_update_year`.
+        pub fn crl_pem_until(&self, revoked: &[u64], next_update_year: i32) -> String {
             let issuer = Issuer::new(self.params.clone(), &self.key);
             CertificateRevocationListParams {
                 this_update: rcgen::date_time_ymd(2020, 1, 1),
-                next_update: rcgen::date_time_ymd(2099, 1, 1),
+                next_update: rcgen::date_time_ymd(next_update_year, 1, 1),
                 crl_number: SerialNumber::from(1),
                 issuing_distribution_point: None,
                 revoked_certs: revoked

@@ -1,8 +1,15 @@
 # Changelog
 
+## 0.37.0 - 2026-12-21 (allocated by pm-assist; additive, not breaking)
+
+- **Dependencies:** `configurant` 0.14.x to 0.15.0 (`Cargo.toml` floor and `Cargo.lock`); no source change was needed.
+- **Added:** `tls_client_crl_reload_secs` (default 0, off): the client CRL file is checked on that timer and a changed, valid one applies to connections accepted afterwards without a restart; a file that cannot be used leaves the list in force and is audited (ROADMAP R43); `WssServer::set_client_crl_reload_secs`; `x509-parser` (already a dependency) reads a list's `nextUpdate`.
+- **Added:** `commy::server::framework_verifier::SetupError` implements `std::error::Error`, so `?` converts it into a `Box<dyn Error>` (tested; the provisioning code of `docs/AUTHENTICATION.md` is compiled as a doctest on `FrameworkVerifier::from_env`). Additive.
+- **Docs:** README client quick-start (with `commy-sdk-rust` linked), settings pointer, `migrate-state` wording, and how to run the embedded example; `docs/FRESH-EYES-TRIAL.md` records the 0.35.5 trial as partial; `docs/UPGRADING.md` brought up to 0.35.5.
+
 ## 0.36.0 - 2026-12-20 (allocated by pm-assist; Breaking: pre-1.0 minor bump)
 
-- **Behaviour change:** a permission whose `expires_at` cannot be read as a timestamp is now treated as expired and refuses the call. Write `expires_at` as an RFC 3339 timestamp such as `2030-01-01T00:00:00Z`, or leave it unset for no expiry.
+- **Behaviour change:** a permission whose `expires_at` cannot be read as a timestamp is treated as expired and refuses the call. Write `expires_at` as an RFC 3339 timestamp such as `2030-01-01T00:00:00Z`, or leave it unset for no expiry.
 
 ## 0.35.5 - 2026-12-19 (allocated by pm-assist; tests and docs, not breaking)
 

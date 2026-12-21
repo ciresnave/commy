@@ -77,6 +77,15 @@ env = "COMMY_TLS_CLIENT_CRL_PATH"
 restart = true
 
 [[value]]
+key = "tls_client_crl_reload_secs"
+type = "int"
+default = 0
+min = 0
+description = "seconds between checks of the client CRL file for a change, which is then applied to new connections without a restart; 0 = read once at start-up (needs tls_client_crl_path)"
+env = "COMMY_TLS_CLIENT_CRL_RELOAD_SECS"
+restart = true
+
+[[value]]
 key = "tls_client_auth"
 type = "enum"
 default = "off"
