@@ -30,6 +30,7 @@ pub const KEYS: &[&str] = &[
     "tls_key_path",
     "tls_client_ca_path",
     "tls_client_crl_path",
+    "tls_client_crl_reload_secs",
     "tls_client_auth",
     "auth_methods",
     "state_dir",

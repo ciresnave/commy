@@ -3,6 +3,7 @@
 ## Unreleased (version to be allocated by pm-assist; dependency, docs)
 
 - **Dependencies:** `configurant` 0.14.x to 0.15.0 (`Cargo.toml` floor and `Cargo.lock`); no source change was needed.
+- **Added:** `tls_client_crl_reload_secs` (default 0, off): the client CRL file is checked on that timer and a changed, valid one applies to connections accepted afterwards without a restart; a file that cannot be used leaves the list in force and is audited (ROADMAP R43); `WssServer::set_client_crl_reload_secs`; `x509-parser` (already a dependency) reads a list's `nextUpdate`.
 - **Added:** `commy::server::framework_verifier::SetupError` implements `std::error::Error`, so `?` converts it into a `Box<dyn Error>` (tested; the provisioning code of `docs/AUTHENTICATION.md` is compiled as a doctest on `FrameworkVerifier::from_env`). Additive.
 - **Docs:** README client quick-start (with `commy-sdk-rust` linked), settings pointer, `migrate-state` wording, and how to run the embedded example; `docs/FRESH-EYES-TRIAL.md` records the 0.35.5 trial as partial; `docs/UPGRADING.md` brought up to 0.35.5.
 

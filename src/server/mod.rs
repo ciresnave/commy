@@ -106,6 +106,9 @@ pub struct WssServer {
     server: Arc<RwLock<Server>>,
     sessions: Arc<RwLock<HashMap<String, ClientSession>>>,
     tls_acceptor: Option<TlsAcceptor>,
+    /// Set when a client CRL is configured: the configuration the acceptor is rebuilt from when the file changes (R43).
+    tls_reload: Option<Arc<tls::ReloadableTls>>,
+    crl_reload_secs: u64,
 }
 
 impl WssServer {
@@ -116,7 +119,19 @@ impl WssServer {
             server,
             sessions: Arc::new(RwLock::new(HashMap::new())),
             tls_acceptor: None,
+            tls_reload: None,
+            crl_reload_secs: 0,
         }
+    }
+
+    /// Re-read the client CRL file every `secs` seconds while serving and apply a changed one to new
+    /// connections (R43); 0 reads it once at start-up. Needs `client_crl_path`; call before `initialize_tls`.
+    pub fn set_client_crl_reload_secs(&mut self, secs: u64) -> Result<(), String> {
+        if secs > 0 && self.config.client_crl_path.is_none() {
+            return Err("tls_client_crl_reload_secs is set but tls_client_crl_path is not".into());
+        }
+        self.crl_reload_secs = secs;
+        Ok(())
     }
 
     /// Initialize TLS from certificate and key files
@@ -136,6 +151,16 @@ impl WssServer {
                     return Err("tls_client_auth is set but tls_client_ca_path is not".into());
                 }
             };
+            if let (Some(mode), Some(ca), Some(crl)) = (self.config.client_auth, &self.config.client_ca_path, crl) {
+                let sources = tls::TlsSources {
+                    cert: cert_path.into(),
+                    key: key_path.into(),
+                    client_ca: ca.into(),
+                    mode,
+                    crl: crl.to_path_buf(),
+                };
+                self.tls_reload = Some(Arc::new(tls::ReloadableTls::new(tls_config.config.clone(), sources)));
+            }
             self.tls_acceptor = Some(TlsAcceptor::from(tls_config.config));
             println!("TLS initialized: cert={}, key={}", cert_path, key_path);
             Ok(())
@@ -171,8 +196,42 @@ impl WssServer {
             .clone()
             .ok_or("TLS not initialized. Call initialize_tls() first")?;
 
+        // R43: look at the CRL file on a timer; a changed, valid file replaces the list for connections
+        // accepted afterwards, a bad one changes nothing. Every outcome but "unchanged" is an audit event.
+        if let (Some(reload), true) = (self.tls_reload.clone(), self.crl_reload_secs > 0) {
+            let server = Arc::clone(&self.server);
+            let every = std::time::Duration::from_secs(self.crl_reload_secs);
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(every);
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    let reload = Arc::clone(&reload);
+                    let outcome = tokio::task::spawn_blocking(move || reload.poll()).await;
+                    let line = match outcome {
+                        Ok(tls::ReloadOutcome::Unchanged) | Err(_) => continue,
+                        Ok(tls::ReloadOutcome::Reloaded { stale: false }) => "tls: client CRL reloaded".to_string(),
+                        Ok(tls::ReloadOutcome::Reloaded { stale: true }) => {
+                            "tls: client CRL reloaded; a list in it is past its nextUpdate (refresh it)".to_string()
+                        }
+                        Ok(tls::ReloadOutcome::Kept(why)) => {
+                            format!("tls: client CRL reload rejected, keeping the current list: {why}")
+                        }
+                    };
+                    println!("[Commy] {line}");
+                    server.read().await.audit(&line);
+                }
+            });
+        }
+
         loop {
             let (socket, peer_addr) = listener.accept().await?;
+
+            // The acceptor for this connection: the list in force now (R43), else the fixed one.
+            let tls_acceptor = match &self.tls_reload {
+                Some(r) => TlsAcceptor::from(r.current()),
+                None => tls_acceptor.clone(),
+            };
 
             // Upgrade to TLS
             let tls_stream = match tls_acceptor.accept(socket).await {

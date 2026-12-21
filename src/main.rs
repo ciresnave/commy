@@ -57,6 +57,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Client certificates and the accepted credential methods (R25). A bad value stops the start.
     let client_ca_path = text("tls_client_ca_path");
     let client_crl_path = text("tls_client_crl_path");
+    let client_crl_reload_secs = u64::try_from(config.get::<i64>("tls_client_crl_reload_secs").expect("the schema gives a default"))
+        .expect("the schema limits it to 0 or more");
     let client_auth = commy::config::parse_client_auth(&set("tls_client_auth")).unwrap_or_else(|e| {
         eprintln!("[Commy] cannot start: {e}");
         std::process::exit(1);
@@ -166,6 +168,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create WSS server instance
     let mut wss_server = WssServer::new(wss_config, Arc::clone(&server));
+
+    if let Err(e) = wss_server.set_client_crl_reload_secs(client_crl_reload_secs) {
+        eprintln!("[Commy] cannot start: {e}");
+        std::process::exit(1);
+    }
 
     // Initialize TLS if certificates are provided
     if use_tls {
