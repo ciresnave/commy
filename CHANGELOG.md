@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (version to be allocated by pm-assist; dependency, docs)
+## 0.37.0 - 2026-12-21 (allocated by pm-assist; additive, not breaking)
 
 - **Dependencies:** `configurant` 0.14.x to 0.15.0 (`Cargo.toml` floor and `Cargo.lock`); no source change was needed.
 - **Added:** `tls_client_crl_reload_secs` (default 0, off): the client CRL file is checked on that timer and a changed, valid one applies to connections accepted afterwards without a restart; a file that cannot be used leaves the list in force and is audited (ROADMAP R43); `WssServer::set_client_crl_reload_secs`; `x509-parser` (already a dependency) reads a list's `nextUpdate`.
