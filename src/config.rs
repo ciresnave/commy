@@ -34,6 +34,7 @@ pub const KEYS: &[&str] = &[
     "tls_client_ocsp",
     "tls_client_ocsp_hosts",
     "tls_client_ocsp_failure",
+    "tls_client_ocsp_allow_private",
     "tls_client_ocsp_timeout_secs",
     "tls_client_ocsp_cache_secs",
     "tls_client_auth",

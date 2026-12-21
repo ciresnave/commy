@@ -920,4 +920,53 @@ mod tests {
         assert!(refused(&c.check(&s.leaf_der).await));
         assert_eq!(r.hits.load(Ordering::SeqCst), 0);
     }
+
+    // ---- responses made by OpenSSL (an implementation independent of the one that wrote the tests above) ----
+
+    /// `tests/fixtures/ocsp-interop/` holds a CA, a client certificate (serial 7), a delegated responder
+    /// certificate with the OCSP-signing usage, and responses made by `openssl ocsp` (RSA, SHA-256), valid for ten years
+    /// from 2026-12-21 (the private keys were deleted after signing).
+    fn interop(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/ocsp-interop/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    fn interop_pem(name: &str) -> Certificate {
+        use rustls::pki_types::{pem::PemObject, CertificateDer};
+        let der = CertificateDer::from_pem_slice(&interop(name)).unwrap();
+        Certificate::from_der(der.as_ref()).unwrap()
+    }
+
+    #[test]
+    fn responses_made_by_openssl_are_read_and_checked() {
+        let issuer = interop_pem("ca.pem");
+        let leaf = interop_pem("leaf.pem");
+        let id = cert_id(&issuer, &leaf).unwrap();
+        // OpenSSL names the certificate with SHA-1 (we use SHA-256): ask by the CertID its own request used
+        let theirs = OcspRequest::from_der(&interop("req.der")).unwrap();
+        let their_id = theirs.tbs_request.request_list[0].req_cert.clone();
+        assert_eq!(their_id.serial_number, id.serial_number, "the request names the same certificate as ours");
+        let good = verify_response(&interop("good-by-issuer.der"), &issuer, &their_id, now());
+        assert_eq!(good, OcspStatus::Good, "{good:?}");
+        let revoked = verify_response(&interop("revoked-by-issuer.der"), &issuer, &their_id, now());
+        assert_eq!(revoked, OcspStatus::Revoked, "{revoked:?}");
+        let delegated = verify_response(&interop("good-by-delegate.der"), &issuer, &their_id, now());
+        assert_eq!(delegated, OcspStatus::Good, "{delegated:?}");
+    }
+
+    #[test]
+    fn an_openssl_response_with_one_changed_byte_is_refused() {
+        let issuer = interop_pem("ca.pem");
+        let theirs = OcspRequest::from_der(&interop("req.der")).unwrap();
+        let their_id = theirs.tbs_request.request_list[0].req_cert.clone();
+        let mut der = interop("good-by-issuer.der");
+        // find the signature inside the response and change one byte of it
+        let response = OcspResponse::from_der(&der).unwrap();
+        let basic = x509_ocsp::BasicOcspResponse::from_der(response.response_bytes.unwrap().response.as_bytes()).unwrap();
+        let sig = basic.signature.raw_bytes().to_vec();
+        let at = der.windows(sig.len()).position(|w| w == sig.as_slice()).expect("the signature is in the response");
+        der[at + sig.len() / 2] ^= 0x01;
+        // control: the unchanged response is believed
+        assert_eq!(verify_response(&interop("good-by-issuer.der"), &issuer, &their_id, now()), OcspStatus::Good);
+        assert!(matches!(verify_response(&der, &issuer, &their_id, now()), OcspStatus::Unknown(_)));
+    }
 }

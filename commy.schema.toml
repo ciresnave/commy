@@ -111,6 +111,14 @@ env = "COMMY_TLS_CLIENT_OCSP_FAILURE"
 restart = true
 
 [[value]]
+key = "tls_client_ocsp_allow_private"
+type = "bool"
+default = false
+description = "let an OCSP responder be on a loopback, private-network or link-local address (an internal CA's responder); the responder's host must still be in tls_client_ocsp_hosts. Off: such addresses are refused, which keeps a client certificate from aiming the server at its own network"
+env = "COMMY_TLS_CLIENT_OCSP_ALLOW_PRIVATE"
+restart = true
+
+[[value]]
 key = "tls_client_ocsp_timeout_secs"
 type = "int"
 default = 5

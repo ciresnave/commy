@@ -86,3 +86,15 @@ A debug build of `commy` at the merged head of the CRL reload change (not an ins
 - the file then replaced by text that is not a CRL: `carol` still refused, `bob` still authenticated; log and audit read `tls: client CRL reload rejected, keeping the current list: ...No revocation lists found in file`. PASS.
 
 **Not run:** an established connection surviving a reload on the built binary (covered by a unit test only), reload on Linux.
+
+### Twelfth run, 2026-12-21 (OCSP against a real responder, on the built binary)
+
+A debug build of `commy` at the OCSP change, `tls_client_auth = required`, `auth_methods = mtls`, `tls_client_ocsp = on`, `tls_client_ocsp_hosts = 127.0.0.1`, `tls_client_ocsp_allow_private = true` (the documented setting; the responder is on loopback, which is otherwise refused, and the start-up log said so), a throwaway OpenSSL 3.5.7 CA, and a real `openssl ocsp -index ... -CA ... -rsigner ...` responder (RSA, SHA-256). The client was the SDK example client with `CRED_KIND=mtls`. By name:
+
+- `alice` (serial 7, index says valid): authenticated twice; the responder saw one request for serial 7, so the second login came from the cache. PASS.
+- `bob` (serial 8, index says revoked): refused at `Authenticate`; the audit line read `certificate status: the responder says the certificate is revoked`; the client was told only "Authentication failed". PASS.
+- `carol` (serial 9, responder address with nothing listening): refused under the default hard failure; the audit line named the failed connection; the responder saw no request for serial 9. PASS.
+
+Interop without a server: `openssl ocsp` responses (RSA, signed by the issuer, signed by a delegated responder with the OCSP-signing usage, and revoked) are read and verified by `responses_made_by_openssl_are_read_and_checked`, and one changed signature byte is refused by `an_openssl_response_with_one_changed_byte_is_refused`.
+
+**Not run:** a responder that answers with a different hash algorithm than the request named (OpenSSL echoes the request; the verifier requires the same `CertID`, so such a responder would be treated as unknown); a responder on a public address; the unlisted-host and redirect cases on the built binary (covered by unit tests only); Linux.
