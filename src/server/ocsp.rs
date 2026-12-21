@@ -831,6 +831,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn allowing_private_addresses_never_bypasses_the_host_list() {
+        // tls_client_ocsp_allow_private on (refuse_private off) and the responder host NOT on the list: still refused, never contacted
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let mut settings = OcspSettings::new(vec!["somewhere.else.example".into()], false).unwrap();
+        settings.refuse_private = false;
+        let c = OcspChecker::new(settings, vec![s.w.issuer.clone()]).unwrap();
+        assert!(refused(&c.check(&s.leaf_der).await));
+        assert_eq!(r.hits.load(Ordering::SeqCst), 0);
+        // the same certificate with the host listed is believed (the control)
+        let mut ok = OcspSettings::new(vec!["127.0.0.1".into()], false).unwrap();
+        ok.refuse_private = false;
+        let c = OcspChecker::new(ok, vec![s.w.issuer.clone()]).unwrap();
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+    }
+
+    #[tokio::test]
     async fn a_loopback_responder_is_refused_even_when_it_is_on_the_list() {
         let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
         // refuse_private left at its default (on)

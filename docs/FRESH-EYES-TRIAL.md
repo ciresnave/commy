@@ -97,4 +97,6 @@ A debug build of `commy` at the OCSP change, `tls_client_auth = required`, `auth
 
 Interop without a server: `openssl ocsp` responses (RSA, signed by the issuer, signed by a delegated responder with the OCSP-signing usage, and revoked) are read and verified by `responses_made_by_openssl_are_read_and_checked`, and one changed signature byte is refused by `an_openssl_response_with_one_changed_byte_is_refused`.
 
-**Not run:** a responder that answers with a different hash algorithm than the request named (OpenSSL echoes the request; the verifier requires the same `CertID`, so such a responder would be treated as unknown); a responder on a public address; the unlisted-host and redirect cases on the built binary (covered by unit tests only); Linux.
+**Linux:** the OCSP library tests (27, including the OpenSSL interop pair and the allow-private test) and the three end-to-end tests of `tests/mtls_ocsp.rs` pass on WSL Ubuntu 24.04 (Rust 1.99.1), on a copy of the branch. The built-binary run above was on Windows only.
+
+**Not run:** a responder that answers with a different hash algorithm than the request named (OpenSSL echoes the request; the verifier requires the same `CertID`, so such a responder would be treated as unknown); a responder on a public address; the unlisted-host and redirect cases on the built binary (covered by unit tests only); the built-binary responder run on Linux.
