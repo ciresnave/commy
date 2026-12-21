@@ -76,3 +76,13 @@ Installed 0.35.5 `commy`, development authentication off, a throwaway CA made wi
 The doc snippet that provisions a tenant is now compiled as a doctest on `FrameworkVerifier::from_env`.
 
 **Not run:** OCSP (documented as not done), reloading a CRL without a restart (documented as not done), macOS (no macOS host, not tested).
+
+### Eleventh run, 2026-12-21 (CRL reload on the built binary)
+
+A debug build of `commy` at the merged head of the CRL reload change (not an installed release), `COMMY_TLS_CLIENT_CRL_RELOAD_SECS=2`, optional client authentication, the throwaway CA of the earlier runs, a CRL file that revokes nobody to start. By name:
+
+- before any change: `carol` and `bob` (mTLS) both authenticated. PASS (control).
+- the CRL file replaced by one revoking `carol` while the server ran: after about 6 seconds `carol` was refused in the handshake (`CertificateRevoked`), `bob` still authenticated; the log and audit trail each read `tls: client CRL reloaded`. PASS.
+- the file then replaced by text that is not a CRL: `carol` still refused, `bob` still authenticated; log and audit read `tls: client CRL reload rejected, keeping the current list: ...No revocation lists found in file`. PASS.
+
+**Not run:** an established connection surviving a reload on the built binary (covered by a unit test only), reload on Linux.
