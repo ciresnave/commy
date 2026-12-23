@@ -18,7 +18,7 @@ tenant**:
 - Each tenant has its own JWT secret, derived from the master secret with HKDF-SHA256 (salt
   `commy-auth-framework-v1`, `info` = the tenant id). A token issued for tenant A fails signature
   checks for tenant B.
-- `COMMY_AUTH_MASTER_SECRET` (at least 32 bytes) **must be set**; with development authentication off,
+- `COMMY_AUTH_MASTER_SECRET` (at least 32 bytes as written in the variable, so a 32-character ASCII string is enough) **must be set**; with development authentication off,
   the server exits at start-up without it. There is no default. Keep it out of logs and version control;
   changing it invalidates every outstanding JWT (API keys live in the database and are unaffected).
 
@@ -145,6 +145,52 @@ tls_client_ocsp_cache_secs = 1
 - Start the responder before logins, not necessarily before the server: the first login asks it.
 
 Short-lived certificates are still the better first defence.
+
+### A test CA and certificates (what the run above used)
+
+Run in an empty directory. `ca.cnf` holds the CA settings and one extension section per certificate; `index.txt` and `serial` are the CA's database for `openssl ca` and the file `openssl ocsp -index` answers from.
+
+```
+cat > ca.cnf <<'EOF'
+[ca]
+default_ca = CA_default
+[CA_default]
+dir = .
+database = index.txt
+new_certs_dir = .
+serial = serial
+default_md = sha256
+default_days = 30
+policy = pol
+[pol]
+commonName = supplied
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = test-ca
+[v3_ca]
+basicConstraints = critical,CA:true
+keyUsage = keyCertSign,cRLSign,digitalSignature
+[v3_server]
+subjectAltName = DNS:localhost
+extendedKeyUsage = serverAuth
+[v3_alice]
+subjectAltName = URI:commy://acme/alice
+extendedKeyUsage = clientAuth
+authorityInfoAccess = OCSP;URI:http://127.0.0.1:8888
+EOF
+touch index.txt; echo 01 > serial
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -config ca.cnf -extensions v3_ca -days 30
+openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=localhost"
+openssl ca -batch -config ca.cnf -cert ca.crt -keyfile ca.key -extensions v3_server -in server.csr -out server.pem -notext
+openssl req -newkey rsa:2048 -nodes -keyout alice.key -out alice.csr -subj "/CN=alice"
+openssl ca -batch -config ca.cnf -cert ca.crt -keyfile ca.key -extensions v3_alice -in alice.csr -out alice.pem -notext
+```
+
+One CA signs both the server and the client certificate, and `tls_client_ca_path` is that `ca.crt`. `alice.pem` and `alice.key` are the client's certificate and key; the client's identity is the `commy://acme/alice` URI (tenant `acme`, client `alice`). To revoke it: `openssl ca -config ca.cnf -cert ca.crt -keyfile ca.key -revoke alice.pem`, then restart the responder.
+
+A login shows the check: the SDK's `authenticate` returns an `Err` for a refused certificate. What an mtls identity may do after login depends on its grants (see "What a credential grants"); this page does not cover issuing the first grant.
 
 ## Not covered
 

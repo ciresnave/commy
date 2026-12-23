@@ -105,7 +105,7 @@ Interop without a server: `openssl ocsp` responses (RSA, signed by the issuer, s
 
 WSL Ubuntu 24.04, `commy` and `provision_tenant` built from the branch with `--locked`, RSA CA made with `openssl`, responder `openssl ocsp -index index.txt -port 18888 -CA ca.crt -rsigner ca.crt -rkey ca.key`, `tls_client_ocsp_cache_secs = 1`, client is a Python websocket script sending the login frame.
 
-- Good certificate: login accepted. The script's responder-request counter read 2 after the first two logins (alice twice, inside the cache time); I did not establish what the second request was, so this run does not confirm caching on Linux (the library test for it passed earlier).
+- Good certificate: login accepted. The responder log showed 4 requests in all, for 5 logins (the carol login points at a port with no listener): 2 after the two alice logins, then 1 each for bob and for alice after the revocation. So the repeat alice login inside the cache time made no request, but the first alice login made 2, and I did not find out why; caching on Linux is consistent with the log, not isolated by it.
 - Revoked certificate: refused, client sees only `Authentication failed`; stored audit line `authentication REFUSED tenant=acme method=mtls (certificate status: the responder says the certificate is revoked)`.
 - Responder address with nothing listening: refused under the default hard failure mode, with the `could not be reached` reason in the audit line.
 - Certificate revoked with `openssl ca -revoke` while the responder kept running, 2 s later (cache expired): login still accepted. The running `openssl ocsp` does not re-read `index.txt`; the doc now says to restart it.
