@@ -44,24 +44,13 @@ Commy does not manage users. Create the tenant's database and its users and keys
 `commy::server::framework_verifier::derive_tenant_secret(master, tenant)`, or
 `FrameworkVerifier::tenant_secret`:
 
-```rust
-let v = FrameworkVerifier::from_env(dir)?;               // reads COMMY_AUTH_MASTER_SECRET
-let options = sqlx::sqlite::SqliteConnectOptions::new()
-    .filename(v.database_path("acme"))
-    .create_if_missing(true);
-let pool = sqlx::sqlite::SqlitePoolOptions::new().connect_with(options).await?;
-let storage = SqliteStorage::new(pool);
-storage.migrate().await?;
-let mut fw = AuthFramework::new_with_storage(
-    AuthConfig::new().secret(v.tenant_secret("acme")),
-    Arc::new(storage),
-);
-fw.initialize().await?;
-let user = fw.register_user("alice", "alice@example.com", "a strong password").await?;
-let api_key = fw.create_api_key_with_role(&user, "user", None).await?;   // roles: admin | user | api_user
+`examples/provision_tenant.rs` is this flow as a complete program (the library calls: `FrameworkVerifier::from_env`, a SQLite file at `database_path`, `register_user`, `create_api_key_with_role`); from a checkout or the unpacked crate:
+
+```text
+COMMY_AUTH_MASTER_SECRET=<at least 32 bytes, the server's own> cargo run --example provision_tenant -- commy_state/auth acme alice
 ```
 
-The `a_provisioned_sqlite_database_is_found_and_its_keys_and_tokens_work` test is this flow end to end.
+The arguments are the server's `auth_dir`, the tenant and the first user's name; it prints the API key once. A tenant that only uses client certificates needs the database and no key. `cargo test` builds the example, and the `a_provisioned_sqlite_database_is_found_and_its_keys_and_tokens_work` test is the same flow end to end.
 
 ## Choosing the accepted methods
 
@@ -93,6 +82,18 @@ or a malformed one names nothing. The client then sends `Authenticate` with `met
 `tenant_id` it wants; the server accepts it only when the certificate names **that** tenant and the
 tenant has a database. The identity is the `client_id`. **A certificate carries no tenant-level scope**
 (no `service:create`, no `admin`): what the identity may do is its grants (`Grant` / `Revoke`).
+
+From the Rust SDK (`commy-sdk-rust` 0.22 or later), the client presents the certificate and key (PEM, leaf first) and logs in with `auth::mtls()`, which sends `method: "mtls"` and no credential field:
+
+```rust
+let client = Client::new("wss://localhost:8443")
+    .with_tls_root_pem(ca_pem)                          // the CA that issued the server's certificate
+    .with_tls_client_identity(cert_chain_pem, key_pem); // before connect()
+client.connect().await?;
+let session = client.authenticate("acme", commy_sdk_rust::auth::mtls()).await?;
+```
+
+Without `with_tls_client_identity` the SDK refuses `auth::mtls()` before sending anything. Any other client sends `{"type":"Authenticate","data":{"tenant_id":"acme","request_id":"1","protocol_version":1,"method":"mtls"}}` over a connection whose handshake presented the certificate.
 
 Revocation (R33): `tls_client_crl_path` is a PEM file of CRLs handed to the same verifier, so a client
 certificate listed in its issuer's CRL fails the handshake. Supply one CRL per trusted CA: with any CRL
