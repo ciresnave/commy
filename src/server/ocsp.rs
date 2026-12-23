@@ -954,8 +954,8 @@ mod tests {
 
     #[test]
     fn responses_made_by_openssl_are_read_and_checked() {
-        let issuer = interop_pem("ca.pem");
-        let leaf = interop_pem("leaf.pem");
+        let issuer = interop_pem("ca.crt");
+        let leaf = interop_pem("leaf.crt");
         let id = cert_id(&issuer, &leaf).unwrap();
         // OpenSSL names the certificate with SHA-1 (we use SHA-256): ask by the CertID its own request used
         let theirs = OcspRequest::from_der(&interop("req.der")).unwrap();
@@ -971,7 +971,7 @@ mod tests {
 
     #[test]
     fn an_openssl_response_with_one_changed_byte_is_refused() {
-        let issuer = interop_pem("ca.pem");
+        let issuer = interop_pem("ca.crt");
         let theirs = OcspRequest::from_der(&interop("req.der")).unwrap();
         let their_id = theirs.tbs_request.request_list[0].req_cert.clone();
         let mut der = interop("good-by-issuer.der");
