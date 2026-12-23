@@ -15,6 +15,8 @@
 # tls_client_ocsp_hosts = "ocsp.example.com"   # responder host names that may be queried, comma separated
 # tls_client_ocsp_allow_private = false       # true: the responder may be on a private-network or loopback address (internal CA); weakens the SSRF guard
 # tls_client_ocsp_failure = "hard"             # "hard": refuse when the status is unknown; "soft": allow with a warning
+# tls_client_ocsp_timeout_secs = 5               # one total time limit for a responder query
+# tls_client_ocsp_cache_secs = 3600             # how long a good or revoked answer is kept (never past its nextUpdate)
 # tls_client_auth = "off"                       # off | optional | required
 # auth_methods = "api_key,jwt"                  # also: basic, mtls (mtls needs tls_client_auth)
 # state_dir = "commy_state"            # "off" keeps nothing on disk

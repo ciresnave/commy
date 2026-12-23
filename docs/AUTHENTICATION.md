@@ -112,6 +112,16 @@ rejected"; a list past its `nextUpdate` is still used and is reported once when 
 - **When the status cannot be established** (responder unreachable, unlisted, slow, an answer that does not verify, or `unknown`): `tls_client_ocsp_failure = hard` (the default) refuses the login; `soft` lets it through with a warning in the log and the audit trail.
 - **Cache:** a good or revoked answer is kept for `tls_client_ocsp_cache_secs` (default 3600) at most, and never past its `nextUpdate`.
 
+### Trying it against `openssl ocsp`
+
+The settings a test needs, all in `commy.toml` (the two time keys are optional): `tls_client_auth = "required"`, `tls_client_ca_path` (the CA that issued the client certificates), `auth_methods = "mtls"`, `tls_client_ocsp = "on"`, `tls_client_ocsp_hosts = "127.0.0.1"` and, because a test responder is on loopback, `tls_client_ocsp_allow_private = true`. Set `tls_client_ocsp_cache_secs = 1` for a demonstration: with the default an hour-old `good` answer is still used after the certificate is revoked.
+
+- The client certificate carries the responder in its authority information access; with `openssl ca` that is the extension line `authorityInfoAccess = OCSP;URI:http://127.0.0.1:8888`.
+- `openssl ocsp -index index.txt -port 8888 -CA ca.crt -rsigner ca.crt -rkey ca.key` answers for certificates in the CA's `index.txt`, signing with the CA's own key (that is "signed by the issuing CA"); `openssl ca -revoke` changes what it says. It needs no hash option: it echoes the request's.
+- A `tls_client_ocsp_hosts` entry is compared with the host part of the responder address only: the port is ignored, case is ignored, and an IP address is written as it appears in the certificate (`127.0.0.1`, not `127.0.0.1:8888`). Entries are separated by commas; spaces around them are trimmed.
+- The client sees only "Authentication failed" for a revoked certificate, for an unreachable responder under `hard` and for any other refusal; the reason is in the server's audit trail, for example `certificate status: the responder says the certificate is revoked`.
+- Start the responder before logins, not necessarily before the server: the first login asks it.
+
 Short-lived certificates are still the better first defence.
 
 ## Not covered
