@@ -373,6 +373,30 @@ mod tests {
         assert!(Settings::parse(&all).is_ok(), "{:?}", Settings::parse(&all).err());
     }
 
+    /// The OCSP settings block of `docs/AUTHENTICATION.md`, read by the real loader and schema.
+    fn doc_ocsp_block() -> String {
+        let doc = include_str!("../docs/AUTHENTICATION.md").replace("\r\n", "\n");
+        let from = doc.find("The settings a test needs").expect("the OCSP setup section");
+        let rest = &doc[from..];
+        let start = rest.find("```toml\n").expect("a toml block") + "```toml\n".len();
+        let end = start + rest[start..].find("```").expect("the block ends");
+        rest[start..end].to_string()
+    }
+
+    #[test]
+    fn the_ocsp_settings_block_in_the_docs_loads_with_the_values_it_shows() {
+        let settings = Settings::parse(&doc_ocsp_block()).unwrap();
+        let c = settings.resolve_with(Default::default()).unwrap();
+        assert_eq!(c.get::<String>("tls_client_ocsp").unwrap(), "on");
+        assert_eq!(c.get::<bool>("tls_client_ocsp_allow_private").unwrap(), true);
+        assert_eq!(c.get::<i64>("tls_client_ocsp_cache_secs").unwrap(), 1);
+        assert_eq!(c.get::<String>("tls_client_ocsp_hosts").unwrap(), "127.0.0.1");
+        // Control: the same loader refuses a quoted boolean, so the bare `true` in the docs is required.
+        let quoted = doc_ocsp_block().replace("allow_private = true", "allow_private = \"true\"");
+        let result = Settings::parse(&quoted).and_then(|s| s.resolve_with(Default::default()));
+        assert!(result.is_err(), "a quoted boolean was accepted: {result:?}");
+    }
+
     #[test]
     fn the_schema_and_the_key_lists_agree() {
         let mut declared: Vec<&str> = schema().values().iter().map(|v| v.key.as_str()).collect();
