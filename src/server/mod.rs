@@ -27,6 +27,7 @@ pub mod local_mapping;
 pub mod mtls;
 pub mod rotation;
 pub mod session_manager;
+pub mod ocsp;
 pub mod tls;
 pub mod verify;
 pub mod ws_handler;

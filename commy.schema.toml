@@ -86,6 +86,57 @@ env = "COMMY_TLS_CLIENT_CRL_RELOAD_SECS"
 restart = true
 
 [[value]]
+key = "tls_client_ocsp"
+type = "enum"
+default = "off"
+choices = ["off", "on"]
+description = "ask the OCSP responder named in a client certificate whether it is revoked, when the client logs in with the mtls method (needs tls_client_auth, tls_client_ca_path and tls_client_ocsp_hosts); the query tells that responder which certificate serial connected"
+env = "COMMY_TLS_CLIENT_OCSP"
+restart = true
+
+[[value]]
+key = "tls_client_ocsp_hosts"
+type = "string"
+description = "comma-separated host names an OCSP responder address may use (exact match); required when tls_client_ocsp is on, and an empty list is an error"
+env = "COMMY_TLS_CLIENT_OCSP_HOSTS"
+restart = true
+
+[[value]]
+key = "tls_client_ocsp_failure"
+type = "enum"
+default = "hard"
+choices = ["hard", "soft"]
+description = "hard: a login is refused when the certificate's status cannot be established; soft: it is let through, with a warning in the log and the audit trail"
+env = "COMMY_TLS_CLIENT_OCSP_FAILURE"
+restart = true
+
+[[value]]
+key = "tls_client_ocsp_allow_private"
+type = "bool"
+default = false
+description = "let an OCSP responder be on a loopback, private-network or link-local address (an internal CA's responder); the responder's host must still be in tls_client_ocsp_hosts. Off: such addresses are refused, which keeps a client certificate from aiming the server at its own network"
+env = "COMMY_TLS_CLIENT_OCSP_ALLOW_PRIVATE"
+restart = true
+
+[[value]]
+key = "tls_client_ocsp_timeout_secs"
+type = "int"
+default = 5
+min = 1
+description = "the longest one OCSP query may take in total (connect, request and reading the answer)"
+env = "COMMY_TLS_CLIENT_OCSP_TIMEOUT_SECS"
+restart = true
+
+[[value]]
+key = "tls_client_ocsp_cache_secs"
+type = "int"
+default = 3600
+min = 1
+description = "the longest a good or revoked OCSP answer is kept (never past the answer's own nextUpdate)"
+env = "COMMY_TLS_CLIENT_OCSP_CACHE_SECS"
+restart = true
+
+[[value]]
 key = "tls_client_auth"
 type = "enum"
 default = "off"

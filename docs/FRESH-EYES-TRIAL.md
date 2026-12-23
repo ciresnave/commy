@@ -76,3 +76,27 @@ Installed 0.35.5 `commy`, development authentication off, a throwaway CA made wi
 The doc snippet that provisions a tenant is now compiled as a doctest on `FrameworkVerifier::from_env`.
 
 **Not run:** OCSP (documented as not done), reloading a CRL without a restart (documented as not done), macOS (no macOS host, not tested).
+
+### Eleventh run, 2026-12-21 (CRL reload on the built binary)
+
+A debug build of `commy` at the merged head of the CRL reload change (not an installed release), `COMMY_TLS_CLIENT_CRL_RELOAD_SECS=2`, optional client authentication, the throwaway CA of the earlier runs, a CRL file that revokes nobody to start. By name:
+
+- before any change: `carol` and `bob` (mTLS) both authenticated. PASS (control).
+- the CRL file replaced by one revoking `carol` while the server ran: after about 6 seconds `carol` was refused in the handshake (`CertificateRevoked`), `bob` still authenticated; the log and audit trail each read `tls: client CRL reloaded`. PASS.
+- the file then replaced by text that is not a CRL: `carol` still refused, `bob` still authenticated; log and audit read `tls: client CRL reload rejected, keeping the current list: ...No revocation lists found in file`. PASS.
+
+**Not run:** an established connection surviving a reload on the built binary (covered by a unit test only), reload on Linux.
+
+### Twelfth run, 2026-12-21 (OCSP against a real responder, on the built binary)
+
+A debug build of `commy` at the OCSP change, `tls_client_auth = required`, `auth_methods = mtls`, `tls_client_ocsp = on`, `tls_client_ocsp_hosts = 127.0.0.1`, `tls_client_ocsp_allow_private = true` (the documented setting; the responder is on loopback, which is otherwise refused, and the start-up log said so), a throwaway OpenSSL 3.5.7 CA, and a real `openssl ocsp -index ... -CA ... -rsigner ...` responder (RSA, SHA-256). The client was the SDK example client with `CRED_KIND=mtls`. By name:
+
+- `alice` (serial 7, index says valid): authenticated twice; the responder saw one request for serial 7, so the second login came from the cache. PASS.
+- `bob` (serial 8, index says revoked): refused at `Authenticate`; the audit line read `certificate status: the responder says the certificate is revoked`; the client was told only "Authentication failed". PASS.
+- `carol` (serial 9, responder address with nothing listening): refused under the default hard failure; the audit line named the failed connection; the responder saw no request for serial 9. PASS.
+
+Interop without a server: `openssl ocsp` responses (RSA, signed by the issuer, signed by a delegated responder with the OCSP-signing usage, and revoked) are read and verified by `responses_made_by_openssl_are_read_and_checked`, and one changed signature byte is refused by `an_openssl_response_with_one_changed_byte_is_refused`.
+
+**Linux:** the OCSP library tests (27, including the OpenSSL interop pair and the allow-private test) and the three end-to-end tests of `tests/mtls_ocsp.rs` pass on WSL Ubuntu 24.04 (Rust 1.99.1), on a copy of the branch. The built-binary run above was on Windows only.
+
+**Not run:** a responder that answers with a different hash algorithm than the request named (OpenSSL echoes the request; the verifier requires the same `CertID`, so such a responder would be treated as unknown); a responder on a public address; the unlisted-host and redirect cases on the built binary (covered by unit tests only); the built-binary responder run on Linux.

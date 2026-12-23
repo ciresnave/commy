@@ -43,6 +43,13 @@ pub async fn handle_connection(
             }
         });
 
+    let peer_cert = stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+        .map(|leaf| leaf.as_ref().to_vec());
+
     // Perform WebSocket handshake (HTTP upgrade to WebSocket)
     let ws_stream = match accept_async(stream).await {
         Ok(ws) => ws,
@@ -55,6 +62,7 @@ pub async fn handle_connection(
     // Create initial client session
     let mut session = ClientSession::new();
     session.peer_identity = peer_identity;
+    session.peer_cert = peer_cert;
 
     println!(
         "WebSocket connection established from {} (session_id: {})",
@@ -1873,9 +1881,9 @@ async fn handle_sdk_message_inner(
             let tenant_id = request.tenant_id.clone();
             let method = request.credentials.method();
 
-            let (dev, verifier) = {
+            let (dev, verifier, ocsp) = {
                 let g = server.read().await;
-                (g.dev_auth, g.verifier.clone())
+                (g.dev_auth, g.verifier.clone(), g.ocsp.clone())
             };
             // Development hints are honoured only by the development verifier. A production server
             // refuses a request that asks for scopes it never granted rather than ignoring it.
@@ -1898,6 +1906,36 @@ async fn handle_sdk_message_inner(
                     Some(&rid),
                 ));
             };
+            // R44: a client certificate is asked about at its responder before its login is accepted.
+            if method == "mtls" {
+                if let (Some(checker), Some(der)) = (ocsp.as_ref(), session.peer_cert.as_deref()) {
+                    match checker.check(der).await {
+                        crate::server::ocsp::Outcome::Allowed => {}
+                        crate::server::ocsp::Outcome::AllowedUnchecked(why) => {
+                            eprintln!("[Commy] WARNING tenant={tenant_id}: client certificate status not established, login allowed (tls_client_ocsp_failure = soft): {why}");
+                            server.read().await.audit_in(&tenant_id, &format!(
+                                "authentication WARNING tenant={tenant_id} method={method}: certificate status not established, allowed by soft failure ({why})"
+                            ));
+                        }
+                        crate::server::ocsp::Outcome::Refused(why) => {
+                            server.read().await.audit_in(&tenant_id, &format!(
+                                "authentication REFUSED tenant={tenant_id} method={method} (certificate status: {why})"
+                            ));
+                            return Some(wire_json(&commy_wire::ControlMessage::AuthenticationResult(
+                                commy_wire::AuthenticationResult {
+                                    request_id: rid,
+                                    success: false,
+                                    message: "Authentication failed".to_string(),
+                                    server_version: env!("CARGO_PKG_VERSION").to_string(),
+                                    client_id: None,
+                                    permissions: None,
+                                    expires_in_seconds: None,
+                                },
+                            )));
+                        }
+                    }
+                }
+            }
             let verified = chosen
                 .verify(crate::server::verify::VerifyRequest {
                     tenant_id: &tenant_id,

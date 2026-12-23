@@ -102,6 +102,18 @@ pub(crate) mod test_pki {
     }
 
     impl Ca {
+        /// The certificate as DER.
+        pub fn der(&self) -> Vec<u8> {
+            use rustls::pki_types::{pem::PemObject, CertificateDer};
+            CertificateDer::from_pem_slice(self.pem.as_bytes()).unwrap().as_ref().to_vec()
+        }
+
+        /// Sign `msg` with the CA key (the key type rcgen generates by default, DER signature).
+        pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
+            use rcgen::SigningKey;
+            self.key.sign(msg).unwrap()
+        }
+
         /// A CRL (PEM) signed by this CA revoking the certificates with these serials.
         pub fn crl_pem(&self, revoked: &[u64]) -> String {
             self.crl_pem_until(revoked, 2099)
@@ -142,6 +154,59 @@ pub(crate) mod test_pki {
         let key = KeyPair::generate().unwrap();
         let cert = params.self_signed(&key).unwrap();
         Ca { pem: cert.pem(), key, params }
+    }
+
+    impl Leaf {
+        /// Sign `msg` with this certificate's key (the key type rcgen generates by default, DER signature).
+        pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
+            use rcgen::SigningKey;
+            KeyPair::from_pem(&self.key_pem).unwrap().sign(msg).unwrap()
+        }
+    }
+
+    /// A certificate signed by `ca` whose authority information access names `url` as its OCSP responder.
+    /// `url` must be under 100 bytes (the extension is written with short-form lengths).
+    pub fn leaf_with_responder(ca: &Ca, sans: &[&str], url: &str) -> Leaf {
+        assert!(url.len() < 100);
+        let u = url.as_bytes();
+        let oid = [0x06u8, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01];
+        let mut desc = oid.to_vec();
+        desc.push(0x86);
+        desc.push(u.len() as u8);
+        desc.extend_from_slice(u);
+        let mut inner = vec![0x30, desc.len() as u8];
+        inner.extend(desc);
+        let mut aia = vec![0x30, inner.len() as u8];
+        aia.extend(inner);
+        let names = sans
+            .iter()
+            .map(|s| match s.split_once(':').unwrap() {
+                ("uri", n) => SanType::URI(n.try_into().unwrap()),
+                _ => panic!("bad san {s}"),
+            })
+            .collect::<Vec<_>>();
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        params.subject_alt_names = names;
+        params.custom_extensions.push(rcgen::CustomExtension::from_oid_content(&[1, 3, 6, 1, 5, 5, 7, 1, 1], aia));
+        let serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
+        params.serial_number = Some(SerialNumber::from(serial));
+        let key = KeyPair::generate().unwrap();
+        let issuer = Issuer::new(ca.params.clone(), &ca.key);
+        let cert = params.signed_by(&key, &issuer).unwrap();
+        Leaf { cert_pem: cert.pem(), key_pem: key.serialize_pem(), der: cert.der().to_vec(), serial }
+    }
+
+    /// A certificate signed by `ca` that carries the OCSP-signing extended key usage (a delegated responder).
+    pub fn ocsp_signer(ca: &Ca) -> Leaf {
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::OcspSigning];
+        params.distinguished_name.push(rcgen::DnType::CommonName, "ocsp responder");
+        let serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
+        params.serial_number = Some(SerialNumber::from(serial));
+        let key = KeyPair::generate().unwrap();
+        let issuer = Issuer::new(ca.params.clone(), &ca.key);
+        let cert = params.signed_by(&key, &issuer).unwrap();
+        Leaf { cert_pem: cert.pem(), key_pem: key.serialize_pem(), der: cert.der().to_vec(), serial }
     }
 
     /// A certificate signed by `ca` with exactly these SANs (`dns:` or `uri:` prefixed).

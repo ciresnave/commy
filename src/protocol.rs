@@ -66,6 +66,8 @@ pub struct ClientSession {
     /// The identity named by the TLS client certificate the handshake verified (R25), if the client
     /// presented one that names a Commy identity (`commy://<tenant>/<client_id>`). `None` otherwise.
     pub peer_identity: Option<crate::server::mtls::PeerIdentity>,
+    /// The DER of the TLS client certificate itself (for the OCSP check), when one was presented.
+    pub peer_cert: Option<Vec<u8>>,
 }
 
 /// `ReadAudit` calls a session may make in a burst (R31).
@@ -103,6 +105,7 @@ impl ClientSession {
             grants_imported: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             audit_reads: audit_read_limiter(),
             peer_identity: None,
+            peer_cert: None,
         }
     }
 

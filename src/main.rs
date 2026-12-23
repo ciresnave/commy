@@ -72,6 +72,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
 
+    // R44: OCSP for client certificates. Off by default; a bad combination stops the start.
+    let mut ocsp = None;
+    if set("tls_client_ocsp") == "on" {
+        let fail = |e: String| -> ! {
+            eprintln!("[Commy] cannot start: {e}");
+            std::process::exit(1);
+        };
+        let Some(ca_path) = client_ca_path.clone().filter(|_| client_auth.is_some()) else {
+            fail("tls_client_ocsp is on but tls_client_auth or tls_client_ca_path is not set".into())
+        };
+        let hosts: Vec<String> = text("tls_client_ocsp_hosts")
+            .unwrap_or_default()
+            .split(',')
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .collect();
+        let mut s = commy::server::ocsp::OcspSettings::new(hosts, set("tls_client_ocsp_failure") == "soft").unwrap_or_else(|e| fail(e));
+        s.timeout = std::time::Duration::from_secs(
+            u64::try_from(config.get::<i64>("tls_client_ocsp_timeout_secs").expect("the schema gives a default")).expect("min 1"),
+        );
+        s.cache_ttl = std::time::Duration::from_secs(
+            u64::try_from(config.get::<i64>("tls_client_ocsp_cache_secs").expect("the schema gives a default")).expect("min 1"),
+        );
+        if config.get::<bool>("tls_client_ocsp_allow_private").expect("the schema gives a default") {
+            s.refuse_private = false;
+            println!("[Commy] WARNING: tls_client_ocsp_allow_private is on: OCSP responders on loopback, private-network and link-local addresses may be queried (only hosts in tls_client_ocsp_hosts)");
+        }
+        let checker = commy::server::ocsp::OcspChecker::from_ca_file(s, &ca_path).unwrap_or_else(|e| fail(e));
+        ocsp = Some(Arc::new(checker));
+    }
+
     println!("[Commy] ════════════════════════════════════════════");
     println!("[Commy] Initializing Commy Server");
     println!("[Commy] ════════════════════════════════════════════");
@@ -151,6 +182,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    server_value.ocsp = ocsp;
     let server = Arc::new(RwLock::new(server_value));
 
     // Configure WSS server

@@ -11,6 +11,10 @@
 # tls_client_ca_path = "certs/clients-ca.pem"   # CAs whose client certificates are trusted (mTLS)
 # tls_client_crl_path = "certs/clients.crl.pem" # CRLs (one per trusted CA) for client certificates; read at start-up
 # tls_client_crl_reload_secs = 0               # > 0: re-check the CRL file this often and apply a changed one without a restart
+# tls_client_ocsp = "off"                      # "on": ask the OCSP responder in a client certificate at mtls login (needs the next line)
+# tls_client_ocsp_hosts = "ocsp.example.com"   # responder host names that may be queried, comma separated
+# tls_client_ocsp_allow_private = false       # true: the responder may be on a private-network or loopback address (internal CA); weakens the SSRF guard
+# tls_client_ocsp_failure = "hard"             # "hard": refuse when the status is unknown; "soft": allow with a warning
 # tls_client_auth = "off"                       # off | optional | required
 # auth_methods = "api_key,jwt"                  # also: basic, mtls (mtls needs tls_client_auth)
 # state_dir = "commy_state"            # "off" keeps nothing on disk
