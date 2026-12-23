@@ -927,6 +927,68 @@ mod tests {
         assert_eq!(r.hits.load(Ordering::SeqCst), 1);
     }
 
+    /// The request names the certificate with SHA-256; an answer that names it with another hash (OpenSSL's own
+    /// request used SHA-1) is "status not established", never `good`, even though it is genuinely signed.
+    #[test]
+    fn an_answer_that_names_the_certificate_with_another_hash_is_not_good() {
+        let issuer = interop_pem("ca.crt");
+        let leaf = interop_pem("leaf.crt");
+        let ours = cert_id(&issuer, &leaf).unwrap();
+        let theirs = OcspRequest::from_der(&interop("req.der")).unwrap().tbs_request.request_list[0].req_cert.clone();
+        assert_ne!(ours.hash_algorithm.oid, theirs.hash_algorithm.oid, "control: the two requests use different hashes");
+        let control = verify_response(&interop("good-by-issuer.der"), &issuer, &theirs, now());
+        assert_eq!(control, OcspStatus::Good, "control: asked their way, the same answer is good: {control:?}");
+        let got = verify_response(&interop("good-by-issuer.der"), &issuer, &ours, now());
+        assert!(matches!(got, OcspStatus::Unknown(_)), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_kept_longer_than_the_cache_time() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_millis(300));
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: inside the cache time the second login is cached");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "after the cache time the responder is asked again");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_kept_past_its_own_next_update() {
+        let (s, r) = served(
+            |s| {
+                let der = response(&s.w.issuer, &s.w.id, CertStatus::good(), -60, Some(1), &|m| s.w.ca.sign(m), None);
+                http("200 OK", "", &der)
+            },
+            Duration::ZERO,
+        )
+        .await;
+        // The default cache time is an hour; the answer itself is good for about one second.
+        let c = checker(&s, &["127.0.0.1"], |_| {});
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let again = c.check(&s.leaf_der).await;
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "the expired answer is not served from the cache");
+        assert!(refused(&again), "and the same stale answer, read again, is refused: {again:?}");
+    }
+
+    #[tokio::test]
+    async fn a_certificate_that_names_no_responder_is_refused_or_let_through_by_the_failure_mode() {
+        let ca = ca("client ca");
+        let subject = leaf(&ca, &["uri:commy://acme/alice"]);
+        let issuer = cert(&ca.der());
+        let mut hard = OcspSettings::new(vec!["127.0.0.1".into()], false).unwrap();
+        hard.refuse_private = false;
+        let c = OcspChecker::new(hard, vec![issuer.clone()]).unwrap();
+        assert!(refused(&c.check(&subject.der).await));
+        assert_eq!(c.queries(), 0);
+        let mut soft = OcspSettings::new(vec!["127.0.0.1".into()], true).unwrap();
+        soft.refuse_private = false;
+        let c = OcspChecker::new(soft, vec![issuer]).unwrap();
+        assert!(matches!(c.check(&subject.der).await, Outcome::AllowedUnchecked(_)));
+    }
+
     #[tokio::test]
     async fn a_certificate_no_trusted_ca_issued_is_refused_without_a_query() {
         let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
