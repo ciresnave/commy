@@ -7,7 +7,7 @@ Written 2026-12-24 by the Commy lane. Base: origin/main a008704 (0.38.0 stamp). 
 - `--jobs 1`, `--no-shuffle`, `CARGO_BUILD_JOBS=2`, no rustc wrapper, every run through the mutation-run slots of `tools/build-slot.py`.
 - Own target dirs: `C:/Projects/commy-wt-ocsp-mut-target` (run 1), `C:/Projects/commy-wt-ocsp-tests-target` (rerun and subset rerun).
 - Run 1: `--file src/server/ocsp.rs` at a008704. Rerun: the same file at the tests of this branch (d8b7341), `--re` on the functions that held the misses (`algorithm`, `verify_response`, `next_update_of`, `queries`, `cached`, `status_of`).
-- Subset rerun: `--re 'OcspChecker::cached'` at the tests of this branch plus the fixed-clock test below.
+- Subset rerun: `--re 'OcspChecker::cached'` at the tests of this branch plus the fixed-clock test below. Queued, not printed at the time of writing.
 
 ## Results
 
@@ -15,9 +15,10 @@ Written 2026-12-24 by the Commy lane. Base: origin/main a008704 (0.38.0 stamp). 
 |---|---|---|---|---|---|
 | 1 (a008704) | 74 | 50 | 12 | 12 | 0 |
 | Rerun (d8b7341 tests), 42 mutants, baseline 367 s build + 115 s test, limit 576 s | 42 | 33 | 1 | 8 | 0 |
-| Subset rerun (`cached` only, with the fixed-clock test) | SUBSET_TESTED | SUBSET_CAUGHT | SUBSET_MISSED | SUBSET_UNVIABLE | SUBSET_TIMEOUT |
 
-The rerun covers the functions that held the 12 misses; it is a rerun of those, not of all 74. The subset rerun is a rerun of `OcspChecker::cached` only.
+The rerun covers the functions that held the 12 misses; it is a rerun of those, not of all 74. The 42 = 33 + 1 + 8 + 0 line is the record of that run.
+
+The one miss of the rerun, `src/server/ocsp.rs:364:45` (`>` to `>=` in `OcspChecker::cached`), is closed by a test seen red by hand (with `>=` the test fails, with `>` it passes). A cargo-mutants subset rerun (`--re 'OcspChecker::cached'`) is queued and has not printed; the line above is not a cargo-mutants count.
 
 ## The 12 missed in run 1 (each, with the test that now kills it)
 
@@ -36,4 +37,4 @@ Line numbers are those of a008704. The tests are in the `tests` module of `src/s
 | 11 | 354 `cached`: `>` -> `>=` | `an_answer_is_not_served_at_the_instant_its_cache_time_ends`: a fixed clock, cache time 300 s; at +299 s the answer is served, at +300 s the responder is asked again. Checked by hand, red first: with `>=` the test fails (asked 1 time, expected 2); with `>` it passes. |
 | 12 | 414 `status_of` cache-size check: `>=` -> `<` | `two_certificates_are_both_kept_in_the_cache` |
 
-In the rerun every one of 1-10 and 12 was caught by name; mutant 11 was the single miss, and the test in row 11 was written for it. The subset rerun line above is that test's result under the tool.
+In the rerun every one of 1-10 and 12 was caught by name; mutant 11 was the single miss, and the test in row 11 was written for it.
