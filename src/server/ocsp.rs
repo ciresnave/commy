@@ -299,6 +299,8 @@ pub struct OcspChecker {
     cache: std::sync::Mutex<std::collections::HashMap<Key, (SystemTime, OcspStatus)>>,
     gates: std::sync::Mutex<std::collections::HashMap<Key, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     queries: std::sync::atomic::AtomicUsize,
+    /// The clock the cache and the date checks read; the system clock, replaceable only by tests.
+    clock: std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
 impl OcspChecker {
@@ -319,7 +321,15 @@ impl OcspChecker {
             cache: Default::default(),
             gates: Default::default(),
             queries: Default::default(),
+            clock: std::sync::Arc::new(SystemTime::now),
         })
+    }
+
+    /// Tests only: read time from `clock` instead of the system clock.
+    #[cfg(test)]
+    fn with_clock(mut self, clock: std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// As [`OcspChecker::new`], reading the issuers from the PEM file of trusted client CAs.
@@ -351,7 +361,7 @@ impl OcspChecker {
     fn cached(&self, key: &Key) -> Option<OcspStatus> {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         match cache.get(key) {
-            Some((until, status)) if *until > SystemTime::now() => Some(match status {
+            Some((until, status)) if *until > (self.clock)() => Some(match status {
                 OcspStatus::Good => OcspStatus::Good,
                 OcspStatus::Revoked => OcspStatus::Revoked,
                 OcspStatus::Unknown(w) => OcspStatus::Unknown(w.clone()),
@@ -403,7 +413,7 @@ impl OcspChecker {
             Ok(b) => b,
             Err(why) => return unknown(why),
         };
-        let now = SystemTime::now();
+        let now = (self.clock)();
         let status = verify_response(&body, issuer, &id, now);
         if !matches!(status, OcspStatus::Unknown(_)) {
             let mut until = now + self.settings.cache_ttl;
@@ -540,6 +550,13 @@ mod tests {
 
     fn now() -> SystemTime {
         SystemTime::now()
+    }
+
+    /// A clock that reads the system clock plus an offset the test moves forward.
+    fn fake_clock() -> (std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync>, Arc<std::sync::Mutex<Duration>>) {
+        let offset = Arc::new(std::sync::Mutex::new(Duration::ZERO));
+        let read = offset.clone();
+        (std::sync::Arc::new(move || SystemTime::now() + *read.lock().unwrap()), offset)
     }
 
     #[test]
@@ -960,13 +977,14 @@ mod tests {
     #[tokio::test]
     async fn an_answer_is_not_kept_longer_than_the_cache_time() {
         let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
-        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(3));
+        let (clock, offset) = fake_clock();
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(300)).with_clock(clock);
         assert_eq!(c.queries(), 0, "nothing has been asked yet");
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
         assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: inside the cache time the second login is cached");
         assert_eq!(c.queries(), 1, "and the checker counted one query");
-        tokio::time::sleep(Duration::from_millis(3500)).await;
+        *offset.lock().unwrap() += Duration::from_secs(301);
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
         assert_eq!(r.hits.load(Ordering::SeqCst), 2, "after the cache time the responder is asked again");
         assert_eq!(c.queries(), 2, "and the checker counted two queries");
@@ -976,16 +994,17 @@ mod tests {
     async fn an_answer_is_not_kept_past_its_own_next_update() {
         let (s, r) = served(
             |s| {
-                let der = response(&s.w.issuer, &s.w.id, CertStatus::good(), -60, Some(4), &|m| s.w.ca.sign(m), None);
+                let der = response(&s.w.issuer, &s.w.id, CertStatus::good(), -60, Some(60), &|m| s.w.ca.sign(m), None);
                 http("200 OK", "", &der)
             },
             Duration::ZERO,
         )
         .await;
-        // The default cache time is an hour; the answer itself is good for about four seconds.
-        let c = checker(&s, &["127.0.0.1"], |_| {});
+        // The default cache time is an hour; the answer itself is good for a minute.
+        let (clock, offset) = fake_clock();
+        let c = checker(&s, &["127.0.0.1"], |_| {}).with_clock(clock);
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
-        tokio::time::sleep(Duration::from_millis(5500)).await;
+        *offset.lock().unwrap() += Duration::from_secs(120);
         let again = c.check(&s.leaf_der).await;
         assert_eq!(r.hits.load(Ordering::SeqCst), 2, "the expired answer is not served from the cache");
         assert!(refused(&again), "and the same stale answer, read again, is refused: {again:?}");
