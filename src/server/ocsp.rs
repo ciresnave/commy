@@ -960,13 +960,13 @@ mod tests {
     #[tokio::test]
     async fn an_answer_is_not_kept_longer_than_the_cache_time() {
         let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
-        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_millis(300));
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(3));
         assert_eq!(c.queries(), 0, "nothing has been asked yet");
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
         assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: inside the cache time the second login is cached");
         assert_eq!(c.queries(), 1, "and the checker counted one query");
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        tokio::time::sleep(Duration::from_millis(3500)).await;
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
         assert_eq!(r.hits.load(Ordering::SeqCst), 2, "after the cache time the responder is asked again");
         assert_eq!(c.queries(), 2, "and the checker counted two queries");
@@ -976,16 +976,16 @@ mod tests {
     async fn an_answer_is_not_kept_past_its_own_next_update() {
         let (s, r) = served(
             |s| {
-                let der = response(&s.w.issuer, &s.w.id, CertStatus::good(), -60, Some(1), &|m| s.w.ca.sign(m), None);
+                let der = response(&s.w.issuer, &s.w.id, CertStatus::good(), -60, Some(4), &|m| s.w.ca.sign(m), None);
                 http("200 OK", "", &der)
             },
             Duration::ZERO,
         )
         .await;
-        // The default cache time is an hour; the answer itself is good for about one second.
+        // The default cache time is an hour; the answer itself is good for about four seconds.
         let c = checker(&s, &["127.0.0.1"], |_| {});
         assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        tokio::time::sleep(Duration::from_millis(5500)).await;
         let again = c.check(&s.leaf_der).await;
         assert_eq!(r.hits.load(Ordering::SeqCst), 2, "the expired answer is not served from the cache");
         assert!(refused(&again), "and the same stale answer, read again, is refused: {again:?}");
