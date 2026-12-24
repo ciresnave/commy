@@ -991,6 +991,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answer_is_not_served_at_the_instant_its_cache_time_ends() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let t0 = SystemTime::now();
+        let hand = Arc::new(std::sync::Mutex::new(t0));
+        let read = hand.clone();
+        let clock: std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync> = std::sync::Arc::new(move || *read.lock().unwrap());
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(300)).with_clock(clock);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+        *hand.lock().unwrap() = t0 + Duration::from_secs(299);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: one second before the end it is still cached");
+        *hand.lock().unwrap() = t0 + Duration::from_secs(300);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "at the instant the cache time ends the responder is asked again");
+    }
+
+    #[tokio::test]
     async fn an_answer_is_not_kept_past_its_own_next_update() {
         let (s, r) = served(
             |s| {
