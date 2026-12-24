@@ -44,7 +44,7 @@ Commy does not manage users. Create the tenant's database and its users and keys
 `commy::server::framework_verifier::derive_tenant_secret(master, tenant)`, or
 `FrameworkVerifier::tenant_secret`:
 
-`examples/provision_tenant.rs` is this flow as a complete program (the library calls: `FrameworkVerifier::from_env`, a SQLite file at `database_path`, `register_user`, `create_api_key_with_role`); from a checkout or the unpacked crate:
+`examples/provision_tenant.rs` (not installed by `cargo install`: clone `https://github.com/ciresnave/commy` or unpack the crate, and run it from there) is this flow as a complete program (the library calls: `FrameworkVerifier::from_env`, a SQLite file at `database_path`, `register_user`, `create_api_key_with_role`); from a checkout or the unpacked crate:
 
 ```text
 COMMY_AUTH_MASTER_SECRET=<at least 32 bytes, the server's own> cargo run --example provision_tenant -- commy_state/auth acme alice
@@ -86,6 +86,9 @@ tenant has a database. The identity is the `client_id`. **A certificate carries 
 From the Rust SDK (`commy-sdk-rust` 0.22 or later; 0.23 is current, `commy-sdk-rust = "0.23"`), the client presents the certificate and key (PEM, leaf first) and logs in with `auth::mtls()`, which sends `method: "mtls"` and no credential field:
 
 ```rust
+let ca_pem = std::fs::read_to_string("pki/ca.crt")?;          // the CA that issued the server's certificate
+let cert_chain_pem = std::fs::read_to_string("pki/alice.pem")?; // leaf first
+let key_pem = std::fs::read_to_string("pki/alice.key")?;
 let client = Client::new("wss://localhost:8443")
     .with_tls_root_pem(ca_pem)                          // the CA that issued the server's certificate
     .with_tls_client_identity(cert_chain_pem, key_pem); // before connect()
@@ -148,7 +151,7 @@ Short-lived certificates are still the better first defence.
 
 ### A test CA and certificates (what the run above used)
 
-Run in an empty directory. `ca.cnf` holds the CA settings and one extension section per certificate; `index.txt` and `serial` are the CA's database for `openssl ca` and the file `openssl ocsp -index` answers from.
+Run these bash commands (Git Bash on Windows; any OpenSSL 3) in a new directory named `pki`, next to `commy.toml`, so the `pki/...` paths in the settings block above match. `ca.cnf` holds the CA settings and one extension section per certificate; `index.txt` and `serial` are the CA's database for `openssl ca` and the file `openssl ocsp -index` answers from.
 
 ```
 cat > ca.cnf <<'EOF'
@@ -188,7 +191,7 @@ openssl req -newkey rsa:2048 -nodes -keyout alice.key -out alice.csr -subj "/CN=
 openssl ca -batch -config ca.cnf -cert ca.crt -keyfile ca.key -extensions v3_alice -in alice.csr -out alice.pem -notext
 ```
 
-One CA signs both the server and the client certificate, and `tls_client_ca_path` is that `ca.crt`. `alice.pem` and `alice.key` are the client's certificate and key; the client's identity is the `commy://acme/alice` URI (tenant `acme`, client `alice`). To revoke it: `openssl ca -config ca.cnf -cert ca.crt -keyfile ca.key -revoke alice.pem`, then restart the responder.
+One CA signs both the server and the client certificate, and `tls_client_ca_path` is that `ca.crt`. `alice.pem` and `alice.key` are the client's certificate and key; the client's identity is the `commy://acme/alice` URI (tenant `acme`, client `alice`). To revoke it: `openssl ca -config ca.cnf -cert ca.crt -keyfile ca.key -revoke alice.pem`, then restart the responder. `openssl ocsp` and the server both run in the foreground: give each its own terminal (start the server with `commy` from the directory that holds `commy.toml`, with `COMMY_AUTH_MASTER_SECRET` set and development authentication off). `openssl ca` also leaves `01.pem`, `02.pem` (copies of the issued certificates) in the directory; they are harmless.
 
 A login shows the check: the SDK's `authenticate` returns an `Err` for a refused certificate. What an mtls identity may do after login depends on its grants (see "What a credential grants"); this page does not cover issuing the first grant.
 
