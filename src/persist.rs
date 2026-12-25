@@ -1539,6 +1539,16 @@ mod tests {
     }
 
     #[test]
+    fn an_event_placed_after_a_gap_in_the_sequence_is_found() {
+        let p = five();
+        let k5 = "audit/00000000000000000005";
+        let k7 = "audit/00000000000000000007";
+        let e5 = p.audit_store.get_record::<AuditEvent>(k5).unwrap().unwrap();
+        p.audit_store.put_record(k7, &e5).unwrap();
+        assert_eq!(p.verify_audit().unwrap().first_bad, Some(7));
+    }
+
+    #[test]
     fn two_events_swapped_into_each_others_slots_are_found() {
         let p = five();
         let k1 = "audit/00000000000000000001";

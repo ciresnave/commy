@@ -1033,6 +1033,11 @@ mod tests {
     }
 
     #[test]
+    fn the_grant_log_compacts_every_thousand_changes_by_default() {
+        assert_eq!(DEFAULT_GRANT_COMPACT_AFTER, 1000);
+    }
+
+    #[test]
     fn writes_through_the_mapping_reach_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("svc.mem");
