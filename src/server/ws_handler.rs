@@ -5306,6 +5306,57 @@ mod grant_message_tests {
         cleanup(&t);
     }
 
+    /// A revoked member that holds a mapping of the old file keeps what it held. The service moves to a new
+    /// file; later writes go there and not to the old file, and the server gives the revoked member no way to
+    /// ask for the new one.
+    #[tokio::test]
+    async fn a_revoked_members_mapping_of_the_old_file_sees_nothing_written_after_the_move() {
+        fn write_at(path: &str, bytes: &[u8]) {
+            let f = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+            let mut m = unsafe { memmap2::MmapMut::map_mut(&f) }.unwrap();
+            m[..bytes.len()].copy_from_slice(bytes);
+            m.flush().unwrap();
+        }
+        const BEFORE: &[u8] = b"before-the-revoke";
+        const AFTER: &[u8] = b"after-the-revoke!";
+        let t = tenant();
+        let server = Arc::new(RwLock::new(Server::with_dev_auth(true)));
+        let mut admin = peer(&server, &t, "admin", true).await;
+        let (one, fid) = new_service(&server, &mut admin, &t, "one").await;
+        let old_path = server.read().await.service_registry[&one].file_path.clone();
+        write_at(&old_path, BEFORE);
+        call(&server, &mut admin.s, grant("bob", Some(&one), &["service:write"])).await;
+        let mut bob = peer(&server, &t, "bob", false).await;
+
+        // bob maps the old file while he still has access
+        let held = std::fs::File::open(&old_path).unwrap();
+        let bobs_map = unsafe { memmap2::Mmap::map(&held) }.unwrap();
+        assert_eq!(&bobs_map[..BEFORE.len()], BEFORE);
+
+        let ack = call(&server, &mut admin.s, revoke("bob", Some(&one), &[])).await;
+        assert_eq!(ack["type"], "GrantAck", "{ack}");
+        let new_fid = wait_rotated(&server, &one, fid).await;
+        let new_path = server.read().await.service_registry[&one].file_path.clone();
+        assert_ne!(new_path, old_path, "the service lives in a new file");
+
+        // the stayers' file starts as a copy; a later write lands there only
+        assert_eq!(&std::fs::read(&new_path).unwrap()[..BEFORE.len()], BEFORE);
+        write_at(&new_path, AFTER);
+        assert_eq!(&std::fs::read(&new_path).unwrap()[..AFTER.len()], AFTER);
+        assert_eq!(&bobs_map[..BEFORE.len()], BEFORE, "bob's mapping still shows what it held");
+        // where the old file is still there (it cannot be deleted while mapped on Windows), it is unchanged
+        if let Ok(old) = std::fs::read(&old_path) {
+            assert_eq!(&old[..BEFORE.len()], BEFORE, "the old file did not receive the later write");
+        }
+
+        // the server gives bob neither the path nor the file of the new one
+        assert_eq!(call(&server, &mut bob.s, get_path(&one)).await["data"]["code"], "PERMISSION_DENIED");
+        let r = call(&server, &mut bob.s, json!({"type":"Resync","data":{"request_id":"r","file_id":new_fid}})).await;
+        assert_eq!(r["data"]["code"], "PERMISSION_DENIED", "{r}");
+        drop(bobs_map);
+        cleanup(&t);
+    }
+
     #[tokio::test]
     async fn revocation_is_not_held_up_by_the_rotation_rate_limits() {
         let t = tenant();
