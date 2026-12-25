@@ -16,9 +16,10 @@ use tokio::sync::RwLock;
 /// **Only [`StorageBackend::Memory`] takes effect.** [`TenantAuthContext::new`] does not read this field: every tenant's
 /// `AuthFramework` uses its default storage whatever the variant says, so `PostgreSQL`, `MySQL` and `Redis` are accepted
 /// and ignored (ROADMAP R21).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub enum StorageBackend {
     /// In-memory storage (default, development only)
+    #[default]
     Memory,
 
     /// PostgreSQL database
@@ -45,12 +46,6 @@ pub enum StorageBackend {
         /// Format: "redis://host:port"
         url: String,
     },
-}
-
-impl Default for StorageBackend {
-    fn default() -> Self {
-        Self::Memory
-    }
 }
 
 /// Authentication mode for a tenant
