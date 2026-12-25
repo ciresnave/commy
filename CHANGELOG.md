@@ -3,6 +3,7 @@
 ## 0.39.0 - 2026-12-25 (allocated by pm-assist; additive, tests and docs, not breaking)
 
 - **Tests:** four OCSP library tests (an answer naming the certificate with another hash is not Good; an answer is not kept longer than the cache time or past its own `nextUpdate`; a certificate naming no responder follows the failure mode); `tests/startup_lines.rs` runs the built binary and reads its ready lines and first audit file; the refused-login test pins the audit line and the client's "Authentication failed"; a config test loads the OCSP settings block shown in `docs/AUTHENTICATION.md` with the real loader.
+- **Changed:** OCSP cache entries now expire no later than the answer's own acceptance window.
 - **Docs:** `docs/AUTHENTICATION.md` gains a test CA recipe, the exact refused-login and audit shapes, the start-up lines and the TLS requirement, and a note that a running `openssl ocsp` does not re-read `index.txt`; README port corrected to the binary's default 8443; new `examples/provision_tenant.rs`; two OCSP time keys added to `commy.example.toml`; Linux built-binary run recorded in `docs/FRESH-EYES-TRIAL.md`.
 
 ## 0.38.0 - 2026-12-23 (allocated by pm-assist; additive, not breaking)
