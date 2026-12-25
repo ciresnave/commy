@@ -97,6 +97,16 @@ A debug build of `commy` at the OCSP change, `tls_client_auth = required`, `auth
 
 Interop without a server: `openssl ocsp` responses (RSA, signed by the issuer, signed by a delegated responder with the OCSP-signing usage, and revoked) are read and verified by `responses_made_by_openssl_are_read_and_checked`, and one changed signature byte is refused by `an_openssl_response_with_one_changed_byte_is_refused`.
 
-**Linux:** the OCSP library tests (27, including the OpenSSL interop pair and the allow-private test) and the three end-to-end tests of `tests/mtls_ocsp.rs` pass on WSL Ubuntu 24.04 (Rust 1.99.1), on a copy of the branch. The built-binary run above was on Windows only.
+**Linux:** the OCSP library tests (27, including the OpenSSL interop pair and the allow-private test) and the three end-to-end tests of `tests/mtls_ocsp.rs` pass on WSL Ubuntu 24.04 (Rust 1.99.1), on a copy of the branch. The built-binary run above was on Windows only; it was repeated on Linux in the thirteenth run below.
 
 **Not run:** a responder that answers with a different hash algorithm than the request named (OpenSSL echoes the request; the verifier requires the same `CertID`, so such a responder would be treated as unknown); a responder on a public address; the unlisted-host and redirect cases on the built binary (covered by unit tests only); the built-binary responder run on Linux.
+
+### Thirteenth run, 2026-12-23 (built binary on Linux, `openssl ocsp` responder)
+
+WSL Ubuntu 24.04, `commy` and `provision_tenant` built from the branch with `--locked`, RSA CA made with `openssl`, responder `openssl ocsp -index index.txt -port 18888 -CA ca.crt -rsigner ca.crt -rkey ca.key`, `tls_client_ocsp_cache_secs = 1`, client is a Python websocket script sending the login frame.
+
+- Good certificate: login accepted. The responder log showed 4 requests in all, for 5 logins (the carol login points at a port with no listener): 2 after the two alice logins, then 1 each for bob and for alice after the revocation. So the repeat alice login inside the cache time made no request, but the first alice login made 2, and I did not find out why; caching on Linux is consistent with the log, not isolated by it.
+- Revoked certificate: refused, client sees only `Authentication failed`; stored audit line `authentication REFUSED tenant=acme method=mtls (certificate status: the responder says the certificate is revoked)`.
+- Responder address with nothing listening: refused under the default hard failure mode, with the `could not be reached` reason in the audit line.
+- Certificate revoked with `openssl ca -revoke` while the responder kept running, 2 s later (cache expired): login still accepted. The running `openssl ocsp` does not re-read `index.txt`; the doc now says to restart it.
+- Ready lines matched the docs, and the audit store held 6 files (start-up plus the 5 logins), one per event.

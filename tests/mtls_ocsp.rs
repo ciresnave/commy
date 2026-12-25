@@ -59,6 +59,7 @@ struct Rig {
     _dir: tempfile::TempDir,
     port: u16,
     server_ca: Ca,
+    server: Arc<RwLock<Server>>,
 }
 
 fn free_port() -> u16 {
@@ -88,6 +89,7 @@ async fn start(client_ca: Ca, mode: ClientAuth, methods: &[&str], ocsp_settings:
         server_value.ocsp = Some(Arc::new(OcspChecker::from_ca_file(s, &p("clients.pem")).unwrap()));
     }
     let server = Arc::new(RwLock::new(server_value));
+    let kept = server.clone();
 
     let port = free_port();
     let config = WssServerConfig {
@@ -104,7 +106,7 @@ async fn start(client_ca: Ca, mode: ClientAuth, methods: &[&str], ocsp_settings:
     tokio::spawn(async move {
         let _ = wss.run().await;
     });
-    Rig { _dir: dir, port, server_ca }
+    Rig { _dir: dir, port, server_ca, server: kept }
 }
 
 /// Connect, presenting `client` if given. `Err` when the handshake or the upgrade failed.
@@ -305,6 +307,14 @@ async fn a_certificate_the_responder_calls_revoked_is_refused_at_authenticate() 
     let mut c = connect(&rig, Some(&cert)).await.unwrap();
     let r = mtls_authenticate(&mut c, "acme").await;
     assert_eq!(r["success"], false, "{r}");
+    // What the docs say an operator sees: the client gets only the generic message, the audit trail has the reason.
+    assert_eq!(r["message"], "Authentication failed", "{r}");
+    let events = rig.server.read().await.audit_events();
+    assert!(
+        events.iter().any(|e| e
+            == "authentication REFUSED tenant=acme method=mtls (certificate status: the responder says the certificate is revoked)"),
+        "{events:?}"
+    );
 }
 
 #[tokio::test]

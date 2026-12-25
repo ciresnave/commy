@@ -64,7 +64,7 @@ use commy_sdk_rust::{auth, Client};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client = Client::new("wss://localhost:9000");
+    let client = Client::new("wss://localhost:8443");
     client.connect().await?;
     let session = client
         .authenticate("my_tenant", auth::api_key("api_key_value".to_string()))
@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Against a server with a self-signed certificate (the embedded example), add `.with_tls_root_pem(pem)` to the `Client`. Tried against `examples/embedded_server.rs` with development authentication; with a real server the tenant, the API key and the port are yours to supply.
+Against a server with a self-signed certificate (the embedded example), add `.with_tls_root_pem(pem)` to the `Client`. Tried against `examples/embedded_server.rs` with development authentication; with a real server the tenant and the API key are yours to supply. `8443` is the `commy` binary's default `listen_port`; the embedded example listens on `18443` unless you give it another port, so use `wss://localhost:18443` there.
 
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
 `state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`

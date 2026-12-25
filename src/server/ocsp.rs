@@ -299,6 +299,8 @@ pub struct OcspChecker {
     cache: std::sync::Mutex<std::collections::HashMap<Key, (SystemTime, OcspStatus)>>,
     gates: std::sync::Mutex<std::collections::HashMap<Key, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     queries: std::sync::atomic::AtomicUsize,
+    /// The clock the cache and the date checks read; the system clock, replaceable only by tests.
+    clock: std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
 impl OcspChecker {
@@ -319,7 +321,15 @@ impl OcspChecker {
             cache: Default::default(),
             gates: Default::default(),
             queries: Default::default(),
+            clock: std::sync::Arc::new(SystemTime::now),
         })
+    }
+
+    /// Tests only: read time from `clock` instead of the system clock.
+    #[cfg(test)]
+    fn with_clock(mut self, clock: std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// As [`OcspChecker::new`], reading the issuers from the PEM file of trusted client CAs.
@@ -351,7 +361,7 @@ impl OcspChecker {
     fn cached(&self, key: &Key) -> Option<OcspStatus> {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         match cache.get(key) {
-            Some((until, status)) if *until > SystemTime::now() => Some(match status {
+            Some((until, status)) if *until > (self.clock)() => Some(match status {
                 OcspStatus::Good => OcspStatus::Good,
                 OcspStatus::Revoked => OcspStatus::Revoked,
                 OcspStatus::Unknown(w) => OcspStatus::Unknown(w.clone()),
@@ -403,7 +413,7 @@ impl OcspChecker {
             Ok(b) => b,
             Err(why) => return unknown(why),
         };
-        let now = SystemTime::now();
+        let now = (self.clock)();
         let status = verify_response(&body, issuer, &id, now);
         if !matches!(status, OcspStatus::Unknown(_)) {
             let mut until = now + self.settings.cache_ttl;
@@ -485,6 +495,21 @@ mod tests {
         sign: &dyn Fn(&[u8]) -> Vec<u8>,
         certs: Option<Vec<Certificate>>,
     ) -> Vec<u8> {
+        response_alg(issuer, id, status, this_update, next_update, sign, certs, ECDSA_SHA384)
+    }
+
+    /// The same, naming `alg` as the signature algorithm.
+    #[allow(clippy::too_many_arguments)]
+    fn response_alg(
+        issuer: &Certificate,
+        id: &CertId,
+        status: CertStatus,
+        this_update: i64,
+        next_update: Option<i64>,
+        sign: &dyn Fn(&[u8]) -> Vec<u8>,
+        certs: Option<Vec<Certificate>>,
+        alg: ObjectIdentifier,
+    ) -> Vec<u8> {
         let data = ResponseData {
             version: Default::default(),
             responder_id: ResponderId::ByName(issuer.tbs_certificate().subject().clone()),
@@ -501,7 +526,7 @@ mod tests {
         let signature = sign(&data.to_der().unwrap());
         let basic = BasicOcspResponse {
             tbs_response_data: data,
-            signature_algorithm: AlgorithmIdentifierOwned { oid: ECDSA_SHA384, parameters: None },
+            signature_algorithm: AlgorithmIdentifierOwned { oid: alg, parameters: None },
             signature: BitString::from_bytes(&signature).unwrap(),
             certs,
         };
@@ -525,6 +550,13 @@ mod tests {
 
     fn now() -> SystemTime {
         SystemTime::now()
+    }
+
+    /// A clock that reads the system clock plus an offset the test moves forward.
+    fn fake_clock() -> (std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync>, Arc<std::sync::Mutex<Duration>>) {
+        let offset = Arc::new(std::sync::Mutex::new(Duration::ZERO));
+        let read = offset.clone();
+        (std::sync::Arc::new(move || SystemTime::now() + *read.lock().unwrap()), offset)
     }
 
     #[test]
@@ -925,6 +957,195 @@ mod tests {
         }
         assert_eq!(c.queries(), 1);
         assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+    }
+
+    /// The request names the certificate with SHA-256; an answer that names it with another hash (OpenSSL's own
+    /// request used SHA-1) is "status not established", never `good`, even though it is genuinely signed.
+    #[test]
+    fn an_answer_that_names_the_certificate_with_another_hash_is_not_good() {
+        let issuer = interop_pem("ca.crt");
+        let leaf = interop_pem("leaf.crt");
+        let ours = cert_id(&issuer, &leaf).unwrap();
+        let theirs = OcspRequest::from_der(&interop("req.der")).unwrap().tbs_request.request_list[0].req_cert.clone();
+        assert_ne!(ours.hash_algorithm.oid, theirs.hash_algorithm.oid, "control: the two requests use different hashes");
+        let control = verify_response(&interop("good-by-issuer.der"), &issuer, &theirs, now());
+        assert_eq!(control, OcspStatus::Good, "control: asked their way, the same answer is good: {control:?}");
+        let got = verify_response(&interop("good-by-issuer.der"), &issuer, &ours, now());
+        assert!(matches!(got, OcspStatus::Unknown(_)), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_kept_longer_than_the_cache_time() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let (clock, offset) = fake_clock();
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(300)).with_clock(clock);
+        assert_eq!(c.queries(), 0, "nothing has been asked yet");
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: inside the cache time the second login is cached");
+        assert_eq!(c.queries(), 1, "and the checker counted one query");
+        *offset.lock().unwrap() += Duration::from_secs(301);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "after the cache time the responder is asked again");
+        assert_eq!(c.queries(), 2, "and the checker counted two queries");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_served_at_the_instant_its_cache_time_ends() {
+        let (s, r) = served(|s| http("200 OK", "", &s.good), Duration::ZERO).await;
+        let t0 = SystemTime::now();
+        let hand = Arc::new(std::sync::Mutex::new(t0));
+        let read = hand.clone();
+        let clock: std::sync::Arc<dyn Fn() -> SystemTime + Send + Sync> = std::sync::Arc::new(move || *read.lock().unwrap());
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(300)).with_clock(clock);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+        *hand.lock().unwrap() = t0 + Duration::from_secs(299);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: one second before the end it is still cached");
+        *hand.lock().unwrap() = t0 + Duration::from_secs(300);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "at the instant the cache time ends the responder is asked again");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_kept_past_its_own_next_update() {
+        let (s, r) = served(
+            |s| {
+                let der = response(&s.w.issuer, &s.w.id, CertStatus::good(), -60, Some(60), &|m| s.w.ca.sign(m), None);
+                http("200 OK", "", &der)
+            },
+            Duration::ZERO,
+        )
+        .await;
+        // The default cache time is an hour; the answer itself is good for a minute.
+        let (clock, offset) = fake_clock();
+        let c = checker(&s, &["127.0.0.1"], |_| {}).with_clock(clock);
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        *offset.lock().unwrap() += Duration::from_secs(120);
+        let again = c.check(&s.leaf_der).await;
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "the expired answer is not served from the cache");
+        assert!(refused(&again), "and the same stale answer, read again, is refused: {again:?}");
+    }
+
+    fn this_update_of(der: &[u8], id: &CertId) -> SystemTime {
+        let response = OcspResponse::from_der(der).unwrap();
+        let basic = BasicOcspResponse::from_der(response.response_bytes.unwrap().response.as_bytes()).unwrap();
+        basic
+            .tbs_response_data
+            .responses
+            .iter()
+            .find(|s| same_id(&s.cert_id, id))
+            .unwrap()
+            .this_update
+            .0
+            .to_system_time()
+    }
+
+    #[test]
+    fn the_date_limits_of_a_response_are_exact() {
+        let w = world();
+        let sign = |m: &[u8]| w.ca.sign(m);
+        let good = |der: &[u8], t: SystemTime| matches!(verify_response(der, &w.issuer, &w.id, t), OcspStatus::Good);
+        let second = Duration::from_secs(1);
+        // thisUpdate may be CLOCK_SKEW ahead of our clock, and not a second more.
+        let der = response(&w.issuer, &w.id, CertStatus::good(), 0, Some(7200), &sign, None);
+        let t = this_update_of(&der, &w.id);
+        assert!(good(&der, t - CLOCK_SKEW), "exactly the allowed skew ahead is accepted");
+        assert!(!good(&der, t - CLOCK_SKEW - second), "a second beyond the allowed skew is refused");
+        assert!(good(&der, t), "control: our clock at thisUpdate is accepted");
+        // nextUpdate: valid up to and including that second.
+        let der = response(&w.issuer, &w.id, CertStatus::good(), -60, Some(120), &sign, None);
+        let n = next_update_of(&der, &w.id).unwrap();
+        assert!(good(&der, n), "at nextUpdate the response is still accepted");
+        assert!(!good(&der, n + second), "a second after nextUpdate it is refused");
+        assert!(good(&der, n - second), "control: before nextUpdate it is accepted");
+        // No nextUpdate: accepted for MAX_AGE_WITHOUT_NEXT_UPDATE after thisUpdate, and not longer.
+        let der = response(&w.issuer, &w.id, CertStatus::good(), -60, None, &sign, None);
+        let t = this_update_of(&der, &w.id);
+        assert!(good(&der, t + MAX_AGE_WITHOUT_NEXT_UPDATE), "at one hour it is accepted");
+        assert!(!good(&der, t + MAX_AGE_WITHOUT_NEXT_UPDATE + second), "a second past the hour it is refused");
+        assert!(good(&der, t + second), "control: shortly after thisUpdate it is accepted");
+    }
+
+    #[test]
+    fn an_ed25519_signed_response_is_accepted_and_the_same_signature_under_another_name_is_not() {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, SigningKey};
+        let key = KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
+        let mut params = CertificateParams::new(vec![]).unwrap();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.distinguished_name.push(rcgen::DnType::CommonName, "ed25519 ca");
+        let issuer_cert = params.self_signed(&key).unwrap();
+        let issuer = cert(issuer_cert.der().as_ref());
+        let other = ca("other ca");
+        let subject = leaf(&other, &["uri:commy://acme/alice"]);
+        let id = cert_id(&issuer, &cert(&subject.der)).unwrap();
+        let sign = |m: &[u8]| key.sign(m).unwrap();
+        let der = response_alg(&issuer, &id, CertStatus::good(), -60, Some(3600), &sign, None, ED25519);
+        assert!(matches!(verify_response(&der, &issuer, &id, now()), OcspStatus::Good));
+        let der = response_alg(&issuer, &id, CertStatus::good(), -60, Some(3600), &sign, None, ECDSA_SHA384);
+        assert!(matches!(verify_response(&der, &issuer, &id, now()), OcspStatus::Unknown(_)));
+    }
+
+    #[tokio::test]
+    async fn two_certificates_are_both_kept_in_the_cache() {
+        let second = std::cell::RefCell::new(None);
+        let (s, r) = served(
+            |s| {
+                let url = responder_url(&s.leaf_der).unwrap();
+                let other = crate::server::mtls::test_pki::leaf_with_responder(&s.w.ca, &["uri:commy://acme/bob"], &url);
+                let other_id = cert_id(&s.w.issuer, &cert(&other.der)).unwrap();
+                let single = |id: &CertId| SingleResponse {
+                    cert_id: id.clone(),
+                    cert_status: CertStatus::good(),
+                    this_update: at(-60),
+                    next_update: Some(at(3600)),
+                    single_extensions: None,
+                };
+                let data = ResponseData {
+                    version: Default::default(),
+                    responder_id: ResponderId::ByName(s.w.issuer.tbs_certificate().subject().clone()),
+                    produced_at: at(0),
+                    responses: vec![single(&s.w.id), single(&other_id)],
+                    response_extensions: None,
+                };
+                let signature = s.w.ca.sign(&data.to_der().unwrap());
+                let basic = BasicOcspResponse {
+                    tbs_response_data: data,
+                    signature_algorithm: AlgorithmIdentifierOwned { oid: ECDSA_SHA384, parameters: None },
+                    signature: BitString::from_bytes(&signature).unwrap(),
+                    certs: None,
+                };
+                *second.borrow_mut() = Some(other.der.clone());
+                http("200 OK", "", &OcspResponse::successful(basic).unwrap().to_der().unwrap())
+            },
+            Duration::ZERO,
+        )
+        .await;
+        let other_der = second.borrow().clone().unwrap();
+        let c = checker(&s, &["127.0.0.1"], |_| {});
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(c.check(&other_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "each certificate is asked about once");
+        assert_eq!(c.check(&s.leaf_der).await, Outcome::Allowed);
+        assert_eq!(c.check(&other_der).await, Outcome::Allowed);
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "both answers are still cached");
+    }
+
+    #[tokio::test]
+    async fn a_certificate_that_names_no_responder_is_refused_or_let_through_by_the_failure_mode() {
+        let ca = ca("client ca");
+        let subject = leaf(&ca, &["uri:commy://acme/alice"]);
+        let issuer = cert(&ca.der());
+        let mut hard = OcspSettings::new(vec!["127.0.0.1".into()], false).unwrap();
+        hard.refuse_private = false;
+        let c = OcspChecker::new(hard, vec![issuer.clone()]).unwrap();
+        assert!(refused(&c.check(&subject.der).await));
+        assert_eq!(c.queries(), 0);
+        let mut soft = OcspSettings::new(vec!["127.0.0.1".into()], true).unwrap();
+        soft.refuse_private = false;
+        let c = OcspChecker::new(soft, vec![issuer]).unwrap();
+        assert!(matches!(c.check(&subject.der).await, Outcome::AllowedUnchecked(_)));
     }
 
     #[tokio::test]
