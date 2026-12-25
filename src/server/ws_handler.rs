@@ -149,7 +149,7 @@ pub async fn handle_connection(
                                 // Binary frames a handler queued (a resync snapshot) go out first,
                                 // so the text reply that ends the snapshot arrives last.
                                 let frames: Vec<Vec<u8>> =
-                                    session.outbound_frames.drain(..).collect();
+                                    std::mem::take(&mut session.outbound_frames);
                                 let mut send_failed = false;
                                 for frame in frames {
                                     if let Err(e) = write.send(Message::Binary(frame.into())).await {
@@ -1399,7 +1399,7 @@ async fn abort_rotation(
         }
         // The rotation's final state is not needed here; ending it is idempotent.
         let _ = g.rotations.finish(service_id);
-        g.audit_service(&service_id, &format!(
+        g.audit_service(service_id, &format!(
             "rotation ABORTED rotation_id={} service={} reason={:?}",
             active.rotation_id, service_id, why
         ));
@@ -2049,7 +2049,7 @@ async fn handle_sdk_message_inner(
             );
 
             // Check authentication to tenant
-            if session.tenant_id.as_ref().map(|t| t.as_str()) != Some(tenant_id) {
+            if session.tenant_id.as_deref() != Some(tenant_id) {
                 println!(
                     "[CreateService] Auth check failed: session.tenant_id={:?} vs request.tenant_id={}",
                     session.tenant_id, tenant_id
@@ -2208,7 +2208,7 @@ async fn handle_sdk_message_inner(
             );
 
             // Check authentication to tenant
-            if session.tenant_id.as_ref().map(|t| t.as_str()) != Some(tenant_id) {
+            if session.tenant_id.as_deref() != Some(tenant_id) {
                 println!(
                     "[GetService] Auth check failed: session.tenant_id={:?} vs request.tenant_id={}",
                     session.tenant_id, tenant_id
@@ -2301,7 +2301,7 @@ async fn handle_sdk_message_inner(
             );
 
             // Check authentication to tenant
-            if session.tenant_id.as_ref().map(|t| t.as_str()) != Some(tenant_id) {
+            if session.tenant_id.as_deref() != Some(tenant_id) {
                 println!("[DeleteService] Auth check failed: session.tenant_id={:?} vs request.tenant_id={}", session.tenant_id, tenant_id);
                 return Some(serde_json::json!({
                     "type": "Error",
@@ -3301,8 +3301,8 @@ mod removed_variable_support_tests {
         let _ = std::fs::remove_dir_all(format!("tenant_{t}"));
     }
 
-    /// Plan C6: named variables are gone. Each old message is now just an unknown type, even for
-    /// an authenticated admin on a service it owns.
+    // Plan C6: named variables are gone. Each old message is now just an unknown type, even for
+    // an authenticated admin on a service it owns.
 
     /// The guard still refuses any message that names a service the client has no access to,
     /// whatever its type, before a handler sees it.
