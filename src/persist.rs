@@ -1541,11 +1541,15 @@ mod tests {
     #[test]
     fn an_event_placed_after_a_gap_in_the_sequence_is_found() {
         let p = five();
-        let k5 = "audit/00000000000000000005";
-        let k7 = "audit/00000000000000000007";
-        let e5 = p.audit_store.get_record::<AuditEvent>(k5).unwrap().unwrap();
-        p.audit_store.put_record(k7, &e5).unwrap();
-        assert_eq!(p.verify_audit().unwrap().first_bad, Some(7));
+        let k2 = "audit/00000000000000000002";
+        let k9 = "audit/00000000000000000009";
+        let (_, head) = p.audit_head().unwrap().unwrap();
+        let mut e = p.audit_store.get_record::<AuditEvent>(k2).unwrap().unwrap();
+        e.line = "inserted".into();
+        e.prev = head;
+        e.hash = audit_hash(9, e.ts_ms, &e.prev, e.tenant.as_deref(), &e.line);
+        p.audit_store.put_record(k9, &e).unwrap();
+        assert_eq!(p.verify_audit().unwrap().first_bad, Some(9));
     }
 
     #[test]
