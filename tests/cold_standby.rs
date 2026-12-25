@@ -27,7 +27,9 @@ fn op(client: &str) -> GrantOp {
 }
 
 /// What a restart restores, read through the public API.
-fn everything(dir: &Path) -> (Vec<String>, Vec<GrantOp>, Vec<String>, Option<(u64, String)>, bool) {
+type Restored = (Vec<String>, Vec<GrantOp>, Vec<String>, Option<(u64, String)>, bool);
+
+fn everything(dir: &Path) -> Restored {
     let p = Persistence::open(dir).expect("open the state directory");
     let mut services: Vec<String> =
         p.load_services().unwrap().into_iter().map(|(id, r)| format!("{id}={}/{}/{}", r.tenant, r.name, r.file_id)).collect();
@@ -92,7 +94,7 @@ fn a_directory_a_running_server_holds_cannot_be_opened_by_a_second_server() {
     let refused = Persistence::open(dir.path()).err().expect("a second open is refused while the first is running");
     assert!(refused.to_string().contains("in use by another Commy server"), "{refused}");
     let mut second = commy::Server::new();
-    let e = second.enable_persistence(dir.path()).err().expect("a second server is refused");
+    let e = second.enable_persistence(dir.path()).expect_err("a second server is refused");
     assert!(e.to_string().contains("in use by another Commy server"), "{e}");
 
     drop(running);
