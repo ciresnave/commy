@@ -48,6 +48,7 @@ impl Service {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(file_path)?;
         if file.metadata()?.len() == 0 {
             file.set_len(initial_size as u64)?;
@@ -870,6 +871,12 @@ impl Server {
                 let auth_context = TenantAuthContext::new(config);
                 Tenant::new(tenant_name_owned, auth_context)
             })
+    }
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
