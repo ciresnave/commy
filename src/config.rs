@@ -388,7 +388,7 @@ mod tests {
         let settings = Settings::parse(&doc_ocsp_block()).unwrap();
         let c = settings.resolve_with(Default::default()).unwrap();
         assert_eq!(c.get::<String>("tls_client_ocsp").unwrap(), "on");
-        assert_eq!(c.get::<bool>("tls_client_ocsp_allow_private").unwrap(), true);
+        assert!(c.get::<bool>("tls_client_ocsp_allow_private").unwrap());
         assert_eq!(c.get::<i64>("tls_client_ocsp_cache_secs").unwrap(), 1);
         assert_eq!(c.get::<String>("tls_client_ocsp_hosts").unwrap(), "127.0.0.1");
         // Control: the same loader refuses a quoted boolean, so the bare `true` in the docs is required.
