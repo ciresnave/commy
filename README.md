@@ -4,7 +4,7 @@ Commy shares **bare bytes** between programs. A *service* is a memory-mapped fil
 creator asked for, zero filled, with nothing written into it by Commy: no header, no allocator, no
 bookkeeping. What the bytes mean is up to the programs that use them. Programs on the server's
 machine map the file directly; programs elsewhere keep a mirror and exchange only the byte ranges
-that changed, over WebSocket Secure.
+that changed, over WebSocket Secure. It is for programs that need to share a block of memory-like state (counters, buffers, tables of fixed-size records) that they lay out themselves, between processes or machines, without a database or a message format in between.
 
 Builds on **stable Rust** (no nightly features). Minimum supported Rust version: **1.95**, measured 2026-12-18 at 0.34.6: `cargo check --all-targets` and `cargo test` pass on 1.95.0, and Cargo refuses 1.94 (auth-framework, configurant and opendal declare 1.95). It is raised whenever a dependency raises its own, and the change is noted in the CHANGELOG.
 
@@ -26,7 +26,7 @@ Builds on **stable Rust** (no nightly features). Minimum supported Rust version:
   over the authenticated connection proves it shares the filesystem. Local clients write straight
   into the mapping and report the changed ranges.
 - **Remote mirrors.** Other clients receive the file once (`Resync`), then every flush as range
-  frames carrying the bytes. Order is the server's: one sequence number per flush.
+  frames carrying the bytes. Order is the server's: one sequence number per flush. A remote sender's bytes are written into the file as each frame arrives; the server does not merge, compare or refuse overlapping writes, so where two clients write the same bytes the file holds whichever arrived later. Programs that share a byte range between writers must coordinate among themselves.
 - **Rotation.** A service's file can be replaced: *resize* (drain barrier, then the requester fills
   the new file, then commit or abort) and *revocation* (the file moves; the revoked client is dropped).
 - **Access control.** Grants are per client, tenant and service (a tenant-wide grant is shorthand for
