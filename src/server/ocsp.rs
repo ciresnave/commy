@@ -234,13 +234,18 @@ pub fn allowed_url(url: &str, hosts: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The `nextUpdate` of the response that names `id`, if it gives one. Read only after the response verified.
+/// The last instant the response that names `id` may be relied on: its `nextUpdate`, or, when it gives none,
+/// `thisUpdate` plus [`MAX_AGE_WITHOUT_NEXT_UPDATE`] (the same limit `verify_response` applies). Read only after
+/// the response verified.
 fn next_update_of(der: &[u8], id: &CertId) -> Option<SystemTime> {
     let response = OcspResponse::from_der(der).ok()?;
     let bytes = response.response_bytes?;
     let basic = x509_ocsp::BasicOcspResponse::from_der(bytes.response.as_bytes()).ok()?;
     let single = basic.tbs_response_data.responses.iter().find(|s| same_id(&s.cert_id, id))?;
-    single.next_update.as_ref().map(|t| t.0.to_system_time())
+    Some(match single.next_update.as_ref() {
+        Some(t) => t.0.to_system_time(),
+        None => single.this_update.0.to_system_time() + MAX_AGE_WITHOUT_NEXT_UPDATE,
+    })
 }
 
 /// What the OCSP check is allowed to do.
@@ -1205,5 +1210,45 @@ mod tests {
         // control: the unchanged response is believed
         assert_eq!(verify_response(&interop("good-by-issuer.der"), &issuer, &their_id, now()), OcspStatus::Good);
         assert!(matches!(verify_response(&der, &issuer, &their_id, now()), OcspStatus::Unknown(_)));
+    }
+
+    /// An answer with no `nextUpdate` whose `thisUpdate` is 59 minutes old, cached for an hour: once the one-hour
+    /// limit on such answers has passed, the next check asks the responder again.
+    async fn undated_answer_checked_again_after_its_limit(revoked: bool) {
+        let (s, r) = served(
+            |s| {
+                let status = if revoked {
+                    CertStatus::revoked(x509_ocsp::RevokedInfo { revocation_time: at(-7200), revocation_reason: None })
+                } else {
+                    CertStatus::good()
+                };
+                let der = response(&s.w.issuer, &s.w.id, status, -3540, None, &|m| s.w.ca.sign(m), None);
+                http("200 OK", "", &der)
+            },
+            Duration::ZERO,
+        )
+        .await;
+        let (clock, offset) = fake_clock();
+        let c = checker(&s, &["127.0.0.1"], |st| st.cache_ttl = Duration::from_secs(3600)).with_clock(clock);
+        let first = c.check(&s.leaf_der).await;
+        assert_eq!(refused(&first), revoked, "first answer: {first:?}");
+        *offset.lock().unwrap() += Duration::from_secs(30);
+        let inside = c.check(&s.leaf_der).await;
+        assert_eq!(r.hits.load(Ordering::SeqCst), 1, "control: inside the limit the answer is served from the cache");
+        assert_eq!(refused(&inside), revoked);
+        *offset.lock().unwrap() += Duration::from_secs(120);
+        let again = c.check(&s.leaf_der).await;
+        assert_eq!(r.hits.load(Ordering::SeqCst), 2, "past the limit the responder is asked again: {again:?}");
+        assert!(refused(&again), "and the old answer is no longer relied on: {again:?}");
+    }
+
+    #[tokio::test]
+    async fn an_undated_good_answer_is_asked_again_once_its_age_limit_passes() {
+        undated_answer_checked_again_after_its_limit(false).await;
+    }
+
+    #[tokio::test]
+    async fn an_undated_revoked_answer_is_asked_again_once_its_age_limit_passes() {
+        undated_answer_checked_again_after_its_limit(true).await;
     }
 }
