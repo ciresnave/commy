@@ -140,8 +140,12 @@ impl ReloadableTls {
 /// Whether any CRL in the PEM file has a `nextUpdate` in the past. A file that cannot be read or
 /// parsed here is not stale (the caller has already built a configuration from it).
 pub fn crl_is_stale(path: &Path) -> bool {
+    crl_is_stale_at(path, x509_parser::time::ASN1Time::now())
+}
+
+/// [`crl_is_stale`] against a given time, so a test can put the time exactly on a `nextUpdate`.
+fn crl_is_stale_at(path: &Path, now: x509_parser::time::ASN1Time) -> bool {
     use x509_parser::prelude::FromDer;
-    let now = x509_parser::time::ASN1Time::now();
     let Ok(iter) = rustls::pki_types::CertificateRevocationListDer::pem_file_iter(path) else { return false };
     iter.flatten().any(|der| {
         x509_parser::revocation_list::CertificateRevocationList::from_der(der.as_ref())
@@ -422,6 +426,65 @@ mod tests {
 ").unwrap();
         let e = TlsConfiguration::from_files(&cert, &nokey).err().unwrap();
         assert!(matches!(e, TlsError::InvalidPrivateKey(_)), "{e}");
+    }
+
+    #[test]
+    fn a_key_file_with_no_key_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        let (cert, _) = pems(d.path());
+        let nokey = d.path().join("nokey.pem");
+        std::fs::write(&nokey, "nothing to see\n").unwrap();
+        let e = TlsConfiguration::from_files(&cert, &nokey).err().unwrap();
+        assert!(matches!(&e, TlsError::InvalidPrivateKey(m) if m == "No private keys found in file"), "{e}");
+    }
+
+    #[test]
+    fn a_key_path_that_cannot_be_read_is_an_io_error_not_a_bad_key() {
+        let d = tempfile::tempdir().unwrap();
+        let (cert, _) = pems(d.path());
+        // A directory exists, so the not-found check passes, and reading it fails.
+        let e = TlsConfiguration::from_files(cert.as_path(), d.path()).err().unwrap();
+        assert!(matches!(e, TlsError::IoError(_)), "{e}");
+    }
+
+    /// A path that exists and cannot be opened: a directory on Windows, a file with no read
+    /// permission elsewhere (`None` when that permission is not enforced, as for root).
+    fn unopenable(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        #[cfg(windows)]
+        {
+            Some(dir.to_path_buf())
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let f = dir.join("noread.pem");
+            std::fs::write(&f, "x").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0)).unwrap();
+            if std::fs::File::open(&f).is_ok() { None } else { Some(f) }
+        }
+    }
+
+    #[test]
+    fn a_certificate_path_that_cannot_be_opened_is_an_io_error_not_a_bad_certificate() {
+        let d = tempfile::tempdir().unwrap();
+        let (_, key) = pems(d.path());
+        let Some(cert) = unopenable(d.path()) else { return };
+        let e = TlsConfiguration::from_files(&cert, &key).err().unwrap();
+        assert!(matches!(e, TlsError::IoError(_)), "{e}");
+    }
+
+    #[test]
+    fn a_crl_is_stale_only_after_its_next_update_not_at_it() {
+        use crate::server::mtls::test_pki::ca;
+        use x509_parser::time::ASN1Time;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("crl.pem");
+        std::fs::write(&f, ca("client ca").crl_pem_until(&[], 2099)).unwrap();
+        // 2099-01-01T00:00:00Z is the list's nextUpdate.
+        let at = 4_070_908_800_i64;
+        assert!(!crl_is_stale_at(&f, ASN1Time::from_timestamp(at - 1).unwrap()), "control: before it");
+        assert!(!crl_is_stale_at(&f, ASN1Time::from_timestamp(at).unwrap()), "at the nextUpdate itself");
+        assert!(crl_is_stale_at(&f, ASN1Time::from_timestamp(at + 1).unwrap()), "one second after it");
     }
 
     #[test]
