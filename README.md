@@ -42,7 +42,7 @@ It is **not frozen** until the first coordinated release.
 [`docs/DEPLOYMENT.md`](https://github.com/ciresnave/commy/blob/main/docs/DEPLOYMENT.md) has the settings (environment variables or a TOML file), a minimal production
 start and Docker. In short: with `COMMY_ALLOW_DEV_AUTH` unset the server refuses to start without
 `COMMY_AUTH_MASTER_SECRET`, and clients authenticate with an API key or JWT issued by
-`auth-framework` for their tenant ([`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md)). Service files live under `tenant_<id>/`
+`auth-framework` for their tenant ([`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md); "Provisioning a tenant" there says how a tenant, a user and a key are created: Commy does not issue them). The master secret is any secret of at least 32 bytes, in the environment only (`openssl rand -hex 32` makes one). The server's certificate and key are `tls_cert_path` and `tls_key_path` (or `COMMY_TLS_CERT_PATH` and `COMMY_TLS_KEY_PATH`), both PEM; `commy.example.toml` shows the file form. `COMMY_ALLOW_DEV_AUTH=1` makes the server accept any credential as an administrator: development only. Service files live under `tenant_<id>/`
 in the working directory.
 
 ## Installing and using
