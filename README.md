@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Against a server with a self-signed certificate (the embedded example), add `.with_tls_root_pem(pem)` to the `Client`. Tried against `examples/embedded_server.rs` with development authentication; with a real server the tenant and the API key are yours to supply. `8443` is the `commy` binary's default `listen_port`; the embedded example listens on `18443` unless you give it another port, so use `wss://localhost:18443` there.
 
-Writing and reading bytes, with the `session` and `service_id` from the snippet above (`open_shared` returns `None` when the server offers no local mapping, which is the case for a new service until an administrator opens it; `open_remote` then keeps a mirror in sync over WSS; these lines are from the SDK's README, which that crate compiles as a doctest):
+Tested pair: the SDK's CI builds the server at commy 0.35.0 (commit `38203f0`) and runs `commy-sdk-rust` 0.23 against it; the SDK's authors also ran it locally against an installed commy 0.35.5. Other pairings are not in that test. Writing and reading bytes, with the `session` and `service_id` from the snippet above (`open_shared` returns `None` when the server offers no local mapping, which is the case for a new service until an administrator opens it; `open_remote` then keeps a mirror in sync over WSS; these lines are from the SDK's README, which that crate compiles as a doctest):
 
 ```rust,ignore
 use std::time::Duration;
