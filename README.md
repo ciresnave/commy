@@ -14,7 +14,7 @@ Builds on **stable Rust** (no nightly features). Minimum supported Rust version:
 |-------|-------|
 | Server (`commy` binary and library) | this crate, [github.com/ciresnave/commy](https://github.com/ciresnave/commy) |
 | Wire contract: messages, JSON Schema, golden vectors, Rust types | [`commy-wire`](https://crates.io/crates/commy-wire) |
-| Write detection (page-fault trapping, scan fallback) | [`dirty-ranges`](https://crates.io/crates/dirty-ranges) |
+| Write detection: finds which byte ranges of a memory region changed between snapshots (page-fault trapping, scan fallback); used by the SDK, so you do not install it yourself | [`dirty-ranges`](https://crates.io/crates/dirty-ranges) |
 | Rust SDK | [`commy-sdk-rust`](https://crates.io/crates/commy-sdk-rust) |
 
 ## What the server does
