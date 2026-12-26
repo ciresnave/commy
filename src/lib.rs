@@ -1033,6 +1033,14 @@ mod tests {
     }
 
     #[test]
+    fn the_clustering_feature_is_not_in_the_default_features() {
+        let manifest = include_str!("../Cargo.toml");
+        let default_line = manifest.lines().find(|l| l.trim_start().starts_with("default"));
+        assert!(default_line.is_none_or(|l| !l.contains("clustering")), "{default_line:?}");
+        assert!(manifest.lines().any(|l| l.trim() == "clustering = []"), "control: the feature is declared");
+    }
+
+    #[test]
     fn the_grant_log_compacts_every_thousand_changes_by_default() {
         assert_eq!(DEFAULT_GRANT_COMPACT_AFTER, 1000);
     }
