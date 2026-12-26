@@ -45,12 +45,14 @@ start and Docker. In short: with `COMMY_ALLOW_DEV_AUTH` unset the server refuses
 `auth-framework` for their tenant ([`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md); "Provisioning a tenant" there says how a tenant, a user and a key are created: Commy does not issue them). The master secret is any secret of at least 32 bytes, in the environment only (`openssl rand -hex 32` makes one). The server's certificate and key are `tls_cert_path` and `tls_key_path` (or `COMMY_TLS_CERT_PATH` and `COMMY_TLS_KEY_PATH`), both PEM; `commy.example.toml` shows the file form. `COMMY_ALLOW_DEV_AUTH=1` makes the server accept any credential as an administrator: development only. Service files live under `tenant_<id>/`
 in the working directory.
 
+Words used below. A **tenant** is a separate namespace with its own authentication database, users, keys and JWT secret. A **service** is one shared, zero-filled byte file inside a tenant. A **grant** gives one client `read`, `write`, `resize` or `admin` on one service (or on every service of a tenant); an **administrator** is a client holding `admin` on that service or on the tenant, and with `COMMY_ALLOW_DEV_AUTH=1` every client is one. A **flush** is a client reporting the byte ranges it wrote, and the server numbers each flush; `Resync` is a client asking for the whole file once; `ReadAudit` is a tenant administrator asking for its tenant's audit events.
+
 ## Installing and using
 
 ```
 cargo install commy --locked      # the server binary; needs Rust 1.95 or newer
 commy                              # reads commy.toml or the COMMY_* variables (settings: docs/DEPLOYMENT.md; the crate ships commy.example.toml)
-commy migrate-state --from <state_dir>   # dry run (it changes nothing without --apply) of copying an existing `fs` state directory to the fs-durable layout
+commy migrate-state --from <state_dir>   # dry run (it changes nothing without --apply) of copying an existing `fs` state directory to the `fs-durable` layout (PersistAnt's durable on-disk format)
 ```
 
 As a library, `cargo add commy` and start the server from Rust: `examples/embedded_server.rs` is a complete, runnable
@@ -77,6 +79,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Against a server with a self-signed certificate (the embedded example), add `.with_tls_root_pem(pem)` to the `Client`. Tried against `examples/embedded_server.rs` with development authentication; with a real server the tenant and the API key are yours to supply. `8443` is the `commy` binary's default `listen_port`; the embedded example listens on `18443` unless you give it another port, so use `wss://localhost:18443` there.
 
+Tested pair: the SDK's CI runs `commy-sdk-rust` 0.23 against the server at commy 0.35.0 (it checks out that commit); other pairings are not in its test. Writing and reading bytes, with the `session` and `service_id` from the snippet above (these lines are from the SDK's README, which that crate compiles as a doctest):
+
+```rust,ignore
+use std::time::Duration;
+if session.open_shared(&service_id).await?.is_none() {
+    session.open_remote(&service_id).await?; // no local mapping offered: WSS ranges only
+}
+session.shared_write(&service_id, 8, b"hello").await?; // nothing is sent yet
+session.flush_shared(&service_id).await?; // reports the changed ranges to the server
+if session.poll_shared_updates(Duration::from_secs(1)).await? {
+    let bytes = session.shared_read(&service_id, 8, 5).await?;
+    println!("{bytes:?}");
+}
+```
+
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
 `state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`
 (`COMMY_AUTH_STORAGE`) is `sqlite` or `persistant-sqlite` for the per-tenant authentication databases. The two layouts of each are not
@@ -93,7 +110,7 @@ interchangeable and a directory written with one is refused by the other, naming
   retained events, but not truncation: a log cut at the front or the tail verifies unless you recorded
   its head elsewhere (`Server::audit_head`). Events are appended under
   `<state dir>/audit/`; a write that fails is counted in `Server::audit_failures` and never blocks the
-  operation it describes). A tenant administrator can read its own tenant's events over the wire (`ReadAudit`, `commy-wire` `spec/audit.md`): only events tagged with that tenant are served, events written before tagging and server-wide events never are, and the tag is covered by the hash chain for events written since R30 (`commy-audit-v2`; older events carry a v1 hash that does not cover it). The grant operation log is folded into a snapshot every 1000 changes (`COMMY_GRANT_COMPACT_AFTER`).
+  operation it describes). A tenant administrator can read its own tenant's events over the wire (`ReadAudit`, `commy-wire` `spec/audit.md`): only events tagged with that tenant are served, events written before tagging and server-wide events never are, and the tag is covered by the hash chain for events written since the `commy-audit-v2` hash was introduced (older events carry a v1 hash that does not cover it). The grant operation log is folded into a snapshot every 1000 changes (`COMMY_GRANT_COMPACT_AFTER`).
 - Credential methods (`auth_methods`, default `api_key,jwt`): `basic` (user and password through `auth-framework`) and `mtls` (a TLS client certificate naming `commy://<tenant>/<client_id>`, `tls_client_ca_path` + `tls_client_auth`) are opt-in; `custom` is never offered by the binary. See [`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md).
 - Markdown files outside `README.md`, [`ROADMAP.md`](https://github.com/ciresnave/commy/blob/main/ROADMAP.md), [`CHANGELOG.md`](https://github.com/ciresnave/commy/blob/main/CHANGELOG.md) and `docs/` may still describe the
   removed variable model (`tests/README.md` is about the storage-backend tests). Trust this README and
@@ -108,7 +125,7 @@ cargo build
 cargo test
 ```
 
-`tests/storage_backends.rs` runs authentication against the in-memory backend only; tests against real databases wait on ROADMAP R21 (`tests/README.md`).
+`tests/storage_backends.rs` runs authentication against the in-memory backend only; tests against real databases (PostgreSQL, MySQL) are not written because those backends are not wired (`tests/README.md`).
 `tests/wss_loopback.rs` runs the real TLS and WebSocket server against real clients on a loopback port.
 
 Licensed under MIT.
