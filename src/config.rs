@@ -551,6 +551,12 @@ database_url = \"x\"
     }
 
     #[test]
+    fn the_grant_log_compaction_threshold_is_set_by_the_name_the_readme_gives() {
+        let s = Settings::parse("grant_compact_after = 7\n").unwrap();
+        assert_eq!(s.get_parsed::<u64>("COMMY_GRANT_COMPACT_AFTER"), Some(7));
+    }
+
+    #[test]
     fn client_auth_parses_three_words() {
         use crate::server::tls::ClientAuth;
         assert_eq!(parse_client_auth("off").unwrap(), None);
