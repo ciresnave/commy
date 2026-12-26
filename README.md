@@ -42,17 +42,17 @@ It is **not frozen** until the first coordinated release.
 [`docs/DEPLOYMENT.md`](https://github.com/ciresnave/commy/blob/main/docs/DEPLOYMENT.md) has the settings (environment variables or a TOML file), a minimal production
 start and Docker. In short: with `COMMY_ALLOW_DEV_AUTH` unset the server refuses to start without
 `COMMY_AUTH_MASTER_SECRET`, and clients authenticate with an API key or JWT issued by
-`auth-framework` for their tenant ([`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md); "Provisioning a tenant" there says how a tenant, a user and a key are created: Commy does not issue them). The master secret is any secret of at least 32 bytes, in the environment only (`openssl rand -hex 32` makes one). The server's certificate and key are `tls_cert_path` and `tls_key_path` (or `COMMY_TLS_CERT_PATH` and `COMMY_TLS_KEY_PATH`), both PEM; `commy.example.toml` shows the file form. `COMMY_ALLOW_DEV_AUTH=1` makes the server accept any credential as an administrator: development only. Service files live under `tenant_<id>/`
+`auth-framework` for their tenant ([`docs/AUTHENTICATION.md`](https://github.com/ciresnave/commy/blob/main/docs/AUTHENTICATION.md); "Provisioning a tenant" there says how a tenant, a user and a key are created: Commy does not issue them). The master secret is any secret of at least 32 bytes, in the environment only (`openssl rand -hex 32` makes one); the server derives each tenant's JWT secret from it, and clients never see it. The minimal start is the four lines under "A minimal production start" in `docs/DEPLOYMENT.md`; nobody can log in to a tenant until its database exists. The server's certificate and key are `tls_cert_path` and `tls_key_path` (or `COMMY_TLS_CERT_PATH` and `COMMY_TLS_KEY_PATH`), both PEM; `commy.example.toml` shows the file form. For a trial, `examples/embedded_server.rs` writes a throwaway self-signed pair, and `docs/AUTHENTICATION.md` ("A test CA and certificates") lists the `openssl` commands for one; the client is given the certificate's PEM text with `.with_tls_root_pem`. `COMMY_ALLOW_DEV_AUTH=1` makes the server accept any credential as an administrator: development only (`examples/embedded_server.rs` is that setup, and the client snippet below was tried against it). Service files live under `tenant_<id>/`
 in the working directory.
 
-Words used below. A **tenant** is a separate namespace with its own authentication database, users, keys and JWT secret. A **service** is one shared, zero-filled byte file inside a tenant. A **grant** gives one client `read`, `write`, `resize` or `admin` on one service (or on every service of a tenant); an **administrator** is a client holding `admin` on that service or on the tenant, and with `COMMY_ALLOW_DEV_AUTH=1` every client is one. A **flush** is a client reporting the byte ranges it wrote, and the server numbers each flush; `Resync` is a client asking for the whole file once; `ReadAudit` is a tenant administrator asking for its tenant's audit events.
+Words used below. A **tenant** is a separate namespace with its own authentication database, users, keys and JWT secret. A **service** is one shared, zero-filled byte file inside a tenant. The client that creates a service administers it; any other client needs a grant. A **grant** gives one client `read`, `write`, `resize` or `admin` on one service (or on every service of a tenant); an **administrator** is a client holding `admin` on that service or on the tenant, and with `COMMY_ALLOW_DEV_AUTH=1` every client is one. A **flush** is a client reporting the byte ranges it wrote, and the server numbers each flush; `Resync` is a client asking for the whole file once; `ReadAudit` is a tenant administrator asking for its tenant's audit events.
 
 ## Installing and using
 
 ```
 cargo install commy --locked      # the server binary; needs Rust 1.95 or newer
 commy                              # reads commy.toml or the COMMY_* variables (settings: docs/DEPLOYMENT.md; the crate ships commy.example.toml)
-commy migrate-state --from <state_dir>   # dry run (it changes nothing without --apply) of copying an existing `fs` state directory to the `fs-durable` layout (PersistAnt's durable on-disk format)
+commy migrate-state --from <state_dir>   # dry run (it changes nothing without --apply) of copying an existing `fs` state directory to the `fs-durable` layout (the durable on-disk format of PersistAnt, the `persistant` crate that holds the server's state)
 ```
 
 As a library, `cargo add commy` and start the server from Rust: `examples/embedded_server.rs` is a complete, runnable
@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Against a server with a self-signed certificate (the embedded example), add `.with_tls_root_pem(pem)` to the `Client`. Tried against `examples/embedded_server.rs` with development authentication; with a real server the tenant and the API key are yours to supply. `8443` is the `commy` binary's default `listen_port`; the embedded example listens on `18443` unless you give it another port, so use `wss://localhost:18443` there.
 
-Tested pair: the SDK's CI runs `commy-sdk-rust` 0.23 against the server at commy 0.35.0 (it checks out that commit); other pairings are not in its test. Writing and reading bytes, with the `session` and `service_id` from the snippet above (these lines are from the SDK's README, which that crate compiles as a doctest):
+Writing and reading bytes, with the `session` and `service_id` from the snippet above (`open_shared` returns `None` when the server offers no local mapping, which is the case for a new service until an administrator opens it; `open_remote` then keeps a mirror in sync over WSS; these lines are from the SDK's README, which that crate compiles as a doctest):
 
 ```rust,ignore
 use std::time::Duration;
