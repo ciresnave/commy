@@ -218,6 +218,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removing_a_session_drops_that_clients_subscriptions_and_no_ones_else() {
+        let manager = SessionManager::new();
+        for (sub, client, var) in [("s1", "alice", "v1"), ("s2", "alice", "v2"), ("s3", "bob", "v1")] {
+            manager
+                .subscribe(sub.to_string(), client.to_string(), "t".to_string(), "svc".to_string(), var.to_string())
+                .await;
+        }
+        assert_eq!(manager.total_subscription_count().await, 3, "control: all three exist before");
+
+        manager.remove_session("alice").await;
+
+        assert_eq!(manager.total_subscription_count().await, 1);
+        assert_eq!(manager.get_variable_subscribers("t", "svc", "v1").await, vec!["bob".to_string()]);
+        assert!(manager.get_variable_subscribers("t", "svc", "v2").await.is_empty());
+    }
+
+    #[tokio::test]
     async fn test_get_variable_subscribers() {
         let manager = SessionManager::new();
         
