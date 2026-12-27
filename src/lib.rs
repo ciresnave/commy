@@ -48,6 +48,7 @@ impl Service {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(file_path)?;
         if file.metadata()?.len() == 0 {
             file.set_len(initial_size as u64)?;
@@ -873,6 +874,12 @@ impl Server {
     }
 }
 
+impl Default for Server {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct Client {
     // Client-specific fields
 }
@@ -1023,6 +1030,19 @@ mod tests {
         let svc = Service::open_or_create(path.to_str().unwrap(), 4096).unwrap();
         assert_eq!(svc.len(), 8, "an existing file is not resized");
         assert_eq!(svc.as_slice(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn the_clustering_feature_is_not_in_the_default_features() {
+        let manifest = include_str!("../Cargo.toml");
+        let default_line = manifest.lines().find(|l| l.trim_start().starts_with("default"));
+        assert!(default_line.is_none_or(|l| !l.contains("clustering")), "{default_line:?}");
+        assert!(manifest.lines().any(|l| l.trim() == "clustering = []"), "control: the feature is declared");
+    }
+
+    #[test]
+    fn the_grant_log_compacts_every_thousand_changes_by_default() {
+        assert_eq!(DEFAULT_GRANT_COMPACT_AFTER, 1000);
     }
 
     #[test]

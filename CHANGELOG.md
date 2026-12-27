@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.39.2 - 2026-12-27 (allocated by pm-assist; docs, tests, lint and dependencies, not breaking)
+
+- Docs: README additions (where the master secret, TLS files and a tenant's keys come from, words used, the tested SDK and server pair, what overlapping writes do) and `docs/CLAIMS.md`, which lists each README claim with its test or marks it UNTESTED.
+- Tests: revoke, audit-gap, grant-log compaction, settings-name and default-feature tests.
+- Changed: `Server` implements `Default`; lint fixes with no change in behaviour; `Cargo.lock` moved to the newest compatible versions and the `tokio` floor is 1.55.0.
+
 ## 0.39.1 - 2026-12-26 (allocated by pm-assist; additive, not breaking)
 
 - **Changed:** OCSP cache entries now expire no later than the answer's own acceptance window.

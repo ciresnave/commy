@@ -388,7 +388,7 @@ mod tests {
         let settings = Settings::parse(&doc_ocsp_block()).unwrap();
         let c = settings.resolve_with(Default::default()).unwrap();
         assert_eq!(c.get::<String>("tls_client_ocsp").unwrap(), "on");
-        assert_eq!(c.get::<bool>("tls_client_ocsp_allow_private").unwrap(), true);
+        assert!(c.get::<bool>("tls_client_ocsp_allow_private").unwrap());
         assert_eq!(c.get::<i64>("tls_client_ocsp_cache_secs").unwrap(), 1);
         assert_eq!(c.get::<String>("tls_client_ocsp_hosts").unwrap(), "127.0.0.1");
         // Control: the same loader refuses a quoted boolean, so the bare `true` in the docs is required.
@@ -548,6 +548,12 @@ database_url = \"x\"
             assert!(parse_auth_methods(bad).is_err(), "{bad:?}");
         }
         assert_eq!(DEFAULT_AUTH_METHODS, ["api_key", "jwt"], "Basic and mtls are opt-in");
+    }
+
+    #[test]
+    fn the_grant_log_compaction_threshold_is_set_by_the_name_the_readme_gives() {
+        let s = Settings::parse("grant_compact_after = 7\n").unwrap();
+        assert_eq!(s.get_parsed::<u64>("COMMY_GRANT_COMPACT_AFTER"), Some(7));
     }
 
     #[test]
