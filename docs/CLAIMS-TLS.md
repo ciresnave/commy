@@ -94,7 +94,7 @@ agent's reading, not re-checked row by row. **No hand break was run for these ro
 
 ## Counts
 
-80 rows. UNTESTED: 19-21 and 74 (SDK crate), 23, 25, 31, 33, 34, 36, 52, 62, 66, 67, 68, 70, 72, 73, 77 (17 server-side). PARTIAL: 1, 3, 4, 7, 8,
+80 rows. UNTESTED: 19-21 and 74 (SDK crate), 23, 25, 31, 33, 34, 36, 52, 62, 66, 67, 68, 70, 72, 73, 77 (15 server-side, 4 SDK, 19 in all). 30 PARTIAL: 1, 3, 4, 7, 8,
 10, 16, 24, 26, 27, 32, 35, 38, 40, 41, 42, 44, 45, 49, 51, 53, 54, 55, 57, 60, 63, 75, 76, 78, 79. Row 64 (`ReadAudit`) was not searched.
 
 ## Gaps by kind
