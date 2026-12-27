@@ -311,14 +311,7 @@ pub struct OcspChecker {
 impl OcspChecker {
     /// `issuers` are the CA certificates that sign client certificates (the `client_ca_path` file).
     pub fn new(settings: OcspSettings, issuers: Vec<Certificate>) -> Result<Self, String> {
-        let client = httpant_client::Client::builder()
-            .connect_timeout(settings.timeout)
-            .timeout(settings.timeout)
-            .read_timeout(settings.timeout)
-            .follow_redirects(0)
-            .refuse_private_addresses(settings.refuse_private)
-            .build()
-            .map_err(|e| format!("cannot build the OCSP client: {e}"))?;
+        let client = Self::client_builder(&settings).build().map_err(|e| format!("cannot build the OCSP client: {e}"))?;
         Ok(OcspChecker {
             client,
             settings,
@@ -328,6 +321,23 @@ impl OcspChecker {
             queries: Default::default(),
             clock: std::sync::Arc::new(SystemTime::now),
         })
+    }
+
+    /// Every limit on the outbound query, in one place so tests that swap the name lookup keep all of them.
+    fn client_builder(settings: &OcspSettings) -> httpant_client::ClientBuilder {
+        httpant_client::Client::builder()
+            .connect_timeout(settings.timeout)
+            .timeout(settings.timeout)
+            .read_timeout(settings.timeout)
+            .follow_redirects(0)
+            .refuse_private_addresses(settings.refuse_private)
+    }
+
+    /// Tests only: the same client, but host names are looked up with `resolver`.
+    #[cfg(test)]
+    fn with_resolver(mut self, resolver: impl httpant_client::Resolve) -> Self {
+        self.client = Self::client_builder(&self.settings).resolver(resolver).build().unwrap();
+        self
     }
 
     /// Tests only: read time from `clock` instead of the system clock.
@@ -910,6 +920,66 @@ mod tests {
         let c = OcspChecker::new(OcspSettings::new(vec!["localhost".into()], false).unwrap(), vec![s.w.issuer.clone()]).unwrap();
         assert!(refused(&c.check(&s.leaf_der).await));
         assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing connected to the private address");
+    }
+
+    /// Answers every name with the same addresses.
+    struct Answers(Vec<std::net::IpAddr>);
+
+    impl httpant_client::Resolve for Answers {
+        fn resolve(&self, _host: &str) -> httpant_client::core::BoxFuture<'static, Result<Vec<std::net::IpAddr>, httpant_client::core::BoxError>> {
+            let found = self.0.clone();
+            Box::pin(async move { Ok(found) })
+        }
+    }
+
+    /// Check a certificate naming `ocsp.test`, which resolves to `answers`, with a listener on loopback at the URL's port. Returns why the login
+    /// was refused and how many connections reached the listener.
+    async fn check_resolved(answers: &[&str], refuse_private: bool) -> (String, usize) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                drop(sock);
+            }
+        });
+        let s = setup(&format!("http://ocsp.test:{port}/"));
+        let resolver = Answers(answers.iter().map(|a| a.parse().unwrap()).collect());
+        let c = checker(&s, &["ocsp.test"], |o| {
+            o.refuse_private = refuse_private;
+            o.timeout = Duration::from_secs(2);
+        })
+        .with_resolver(resolver);
+        let why = match c.check(&s.leaf_der).await {
+            Outcome::Refused(why) => why,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        (why, hits.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_a_private_network_address_is_refused_by_the_guard() {
+        let (why, _) = check_resolved(&["10.0.0.5"], true).await;
+        assert!(why.contains("private address"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_a_v4_mapped_loopback_address_is_refused_by_the_guard() {
+        let (why, hits) = check_resolved(&["::ffff:127.0.0.1"], true).await;
+        assert!(why.contains("private address"), "{why}");
+        assert_eq!(hits, 0);
+    }
+
+    #[tokio::test]
+    async fn a_name_with_a_public_and_a_private_address_never_reaches_the_private_one() {
+        // Control: with the guard off this lookup does reach the listener.
+        let (_, hits) = check_resolved(&["127.0.0.1", "192.88.99.1"], false).await;
+        assert!(hits > 0, "the control must reach the listener");
+        // 192.88.99.1 (the retired 6to4 relay address) passes the guard and answers nothing.
+        let (why, hits) = check_resolved(&["127.0.0.1", "192.88.99.1"], true).await;
+        assert_eq!(hits, 0, "{why}");
     }
 
     #[test]
