@@ -62,7 +62,7 @@ agent's reading, not re-checked row by row. **No hand break was run for these ro
 | 49 | ...within thisUpdate and nextUpdate | A:114 | `an_expired_response_is_refused` O:612; `a_response_dated_in_the_future_is_refused` O:619; `the_date_limits_of_a_response_are_exact` O:1051 | PARTIAL: doc omits the clock-skew allowance |
 | 50 | only `good` lets the login through | A:114 | `a_good_answer_lets_the_login_through_and_is_remembered` O:813; `a_revoked_answer_refuses_the_login` O:823 |  |
 | 51 | request uses SHA-256; an answer with another hash is "status not established" | A:115 | `an_answer_that_names_the_certificate_with_another_hash_is_not_good` O:970 | PARTIAL: `hard` refusal not run end to end |
-| 52 | "OpenSSL's responder echoes the request" | A:115 | UNTESTED | the test comment at O:967 says OpenSSL's own request used SHA-1: this parenthetical is unverified and may be wrong |
+| 52 | "OpenSSL's responder echoes the request" | A:115 | run by hand, not a test: OpenSSL 3.5.7 `openssl ocsp`, a CA and a leaf as in the doc: a default request names the certificate with sha1 and the responder's answer names it with sha1; with `-sha256` the request and the answer both say sha256 (both `Cert Status: good`, `Response verify OK`) | the doc sentence is true; the test comment at O:967 is also true (OpenSSL's own request defaults to SHA-1). Not a contradiction; not an automated test |
 | 53 | unestablishable status: `hard` (default) refuses | A:116 | `an_unreachable_responder_refuses_the_login_unless_soft_failure_is_chosen` OI:321; `an_unknown_answer_refuses_unless_soft_fail_is_chosen` O:838 | PARTIAL: default hard not asserted |
 | 54 | `soft` lets it through with a warning in the log and audit trail | A:116 | OI:321; O:838 | PARTIAL: warning text never read |
 | 55 | good/revoked answers cached at most `cache_secs` (default 3600) | A:117 | `an_answer_is_not_kept_longer_than_the_cache_time` O:983; `an_answer_is_not_served_at_the_instant_its_cache_time_ends` O:999 | PARTIAL: default 3600 not asserted |
@@ -105,5 +105,4 @@ agent's reading, not re-checked row by row. **No hand break was run for these ro
 - **Defaults not asserted:** 1, 33, 34, 44, 53, 55.
 - **Audit and log text:** 31, 54, 62, 63.
 - **Boundaries:** 7, 8, 45, 41.
-- **A doc sentence to check:** row 52. `AUTHENTICATION.md:115` says "(OpenSSL's responder echoes the request)"; the test comment at
-  `ocsp.rs:967` says OpenSSL's own request used SHA-1. Not changed here; the sentence needs a run against `openssl ocsp` to settle.
+- **Row 52 settled by a run:** OpenSSL 3.5.7 answers with the hash the request used (sha1 request: sha1 answer; `-sha256` request: sha256 answer), so `AUTHENTICATION.md:115` is right, and so is the comment at `ocsp.rs:967` (the OpenSSL client's own request defaults to SHA-1). Commy's request is SHA-256, and the OpenSSL responder answers in kind. No text changed.
