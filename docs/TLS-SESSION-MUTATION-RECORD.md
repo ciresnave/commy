@@ -1,12 +1,13 @@
-# Mutation record: `src/server/tls.rs` and `src/server/session_manager.rs`
+# Mutation record: `src/server/tls.rs`, `session_manager.rs` and `mtls.rs`
 
 `cargo mutants --file <file> --jobs=1 -- --locked --lib`, base `bbcea73` (before the tests below).
-`--list` counted 27 for `tls.rs` and 30 for `session_manager.rs` (a count above 0, so the selection matched).
+`--list` counted 27 for `tls.rs`, 30 for `session_manager.rs` and 9 for `mtls.rs` (a count above 0, so the selection matched).
 
 | File | Tested | Caught | Missed | Unviable | Timeouts |
 |---|---|---|---|---|---|
 | `tls.rs` | 27 (32 min) | 12 | 4 | 11 | 0 |
 | `session_manager.rs` | 30 (47 min) | 28 | 1 | 1 | 0 |
+| `mtls.rs` | 9 (18 min) | 8 | 0 | 1 | 0 |
 
 Missed, and the test that now covers each (each written known-bad first: the break by hand, the test red by name; then the
 code restored and the test green; this is a hand break, not a second `cargo mutants` run):
