@@ -366,6 +366,19 @@ mod tests {
         assert!(e.contains("tls_client_ca_path"), "{e}");
     }
 
+    #[tokio::test]
+    async fn a_crl_path_without_client_certificates_is_refused_at_start() {
+        let config = WssServerConfig {
+            cert_path: Some("cert.pem".to_string()),
+            key_path: Some("key.pem".to_string()),
+            client_crl_path: Some("crl.pem".to_string()),
+            ..WssServerConfig::default()
+        };
+        let mut s = WssServer::new(config, Arc::new(RwLock::new(Server::new())));
+        let e = s.initialize_tls().unwrap_err().to_string();
+        assert!(e.contains("tls_client_crl_path is set but tls_client_auth is not"), "{e}");
+    }
+
     // ─── WssServer::initialize_tls ────────────────────────────────────────────
 
     #[test]

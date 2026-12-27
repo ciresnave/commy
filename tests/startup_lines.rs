@@ -54,3 +54,50 @@ fn the_binary_prints_the_ready_line_and_the_address_clients_connect_to() {
     let wanted = format!("[Commy] Remote clients connect to: wss://127.0.0.1:{port}");
     assert!(out.lines().any(|l| l == wanted), "address line missing ({wanted}):\n{out}");
 }
+
+/// Runs the built binary in an empty directory with `envs`, and returns whether it exited with success and
+/// what it wrote to stderr. A server that stayed up is killed and reported as a failure of the test.
+fn run_to_exit(envs: &[(&str, &str)]) -> (bool, String) {
+    let work = tempfile::tempdir().unwrap();
+    let err_path = work.path().join("stderr.txt");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_commy"));
+    cmd.current_dir(work.path())
+        .env("COMMY_ALLOW_DEV_AUTH", "1")
+        .env("COMMY_STATE_DIR", work.path().join("state"))
+        .env("DATABASE_URL", "memory")
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&err_path).unwrap());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().expect("start the commy binary");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break Some(s);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let err = std::fs::read_to_string(&err_path).unwrap();
+    let status = status.unwrap_or_else(|| panic!("the server stayed up instead of refusing; stderr:\n{err}"));
+    (status.success(), err)
+}
+
+#[test]
+fn a_server_with_no_tls_settings_refuses_to_start_and_says_why() {
+    let (ok, err) = run_to_exit(&[]);
+    assert!(!ok, "it must not start without TLS; stderr:\n{err}");
+    assert!(err.contains("TLS not configured. COMMY requires WSS for client connections."), "{err}");
+}
+
+#[test]
+fn mtls_in_auth_methods_with_client_certificates_off_refuses_to_start_and_says_why() {
+    let (ok, err) = run_to_exit(&[("COMMY_AUTH_METHODS", "mtls")]);
+    assert!(!ok, "it must not start; stderr:\n{err}");
+    assert!(err.contains("auth_methods names mtls but tls_client_auth is off"), "{err}");
+}
