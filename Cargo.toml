@@ -27,6 +27,9 @@ commy-wire = "0.6.0"
 hkdf = "0.13"
     memmap2           = "0.9"
 persistant = { version = "0.30.21", features = ["registry"] }
+persistant-kv = "0.30.21"
+persistant-relational = "0.30.21"
+persistant-sqlx = { version = "0.30.21", default-features = false, features = ["postgres", "mysql"] }
 role-system = "2.0.0"
     rustls            = "0.23.49"
     rcgen             = "0.14.12"

@@ -8,7 +8,7 @@
 //!
 //! **Provisioning is not Commy's job.** Create the tenant's database and its users and keys with
 //! `auth-framework`: see `docs/AUTHENTICATION.md`. A login attempt never creates anything: a tenant
-//! whose database file does not exist is simply refused.
+//! whose database file (or database, with `auth_storage = postgres` or `mysql`) does not exist is simply refused.
 
 use crate::auth::PermissionSet;
 use crate::server::verify::{CredentialVerifier, Verified, VerifyError, VerifyFuture, VerifyRequest};
@@ -23,6 +23,10 @@ use sha2::Sha256;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use persistant_kv::KvOnRelational;
+use persistant_relational::ConnectionSecret;
+use persistant_sqlx::{MysqlBackend, PgBackend};
 use tokio::sync::Mutex;
 
 /// The environment variable holding the master secret per-tenant secrets are derived from.
@@ -30,6 +34,16 @@ pub const MASTER_SECRET_ENV: &str = "COMMY_AUTH_MASTER_SECRET";
 
 /// The shortest master secret accepted, in bytes.
 pub const MIN_MASTER_SECRET_LEN: usize = 32;
+
+/// The environment variable holding the database URL template for `auth_storage = postgres` or `mysql`. It can carry a
+/// password, so it is read from the environment only, never from the configuration file.
+pub const DATABASE_URL_ENV: &str = "COMMY_AUTH_DB_URL";
+
+/// What the template holds where the tenant id goes.
+const TENANT_PLACEHOLDER: &str = "{tenant}";
+
+/// The longest one tenant's database may take to open before the login is refused.
+const DATABASE_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why a verifier could not be created.
 #[derive(Debug, PartialEq, Eq)]
@@ -104,16 +118,56 @@ pub enum AuthStorageKind {
     Sqlite,
     /// `PersistantStorage` over a PersistAnt SQLite file.
     PersistantSqlite,
+    /// `PersistantStorage` over PostgreSQL, one database per tenant.
+    Postgres,
+    /// `PersistantStorage` over MySQL, one database per tenant.
+    Mysql,
 }
 
 impl AuthStorageKind {
-    /// Parse the `auth_storage` setting: `sqlite` or `persistant-sqlite`.
+    /// Parse the `auth_storage` setting: `sqlite`, `persistant-sqlite`, `postgres` or `mysql`.
     pub fn parse(text: &str) -> Result<Self, String> {
         match text.trim() {
             "sqlite" | "" => Ok(Self::Sqlite),
             "persistant-sqlite" => Ok(Self::PersistantSqlite),
-            other => Err(format!("auth_storage: `{other}` is not sqlite or persistant-sqlite")),
+            "postgres" => Ok(Self::Postgres),
+            "mysql" => Ok(Self::Mysql),
+            other => Err(format!("auth_storage: `{other}` is not sqlite, persistant-sqlite, postgres or mysql")),
         }
+    }
+
+    /// Whether the tenant stores live in a database server, not in files under `auth_dir`.
+    pub fn is_server(self) -> bool {
+        matches!(self, Self::Postgres | Self::Mysql)
+    }
+
+    /// Check a `COMMY_AUTH_DB_URL` template for this storage kind. The error never repeats the template, which can hold a
+    /// password.
+    ///
+    /// `{tenant}` must appear once, inside the database name and after at least one character of it: a tenant id chosen
+    /// by a client must not be able to name the host, a parameter, or a database of the server's own such as `postgres`
+    /// or `mysql`.
+    fn check_url_template(self, template: &str) -> Result<(), String> {
+        let schemes: &[&str] = match self {
+            Self::Postgres => &["postgres://", "postgresql://"],
+            Self::Mysql => &["mysql://"],
+            _ => return Err("a database URL is only used with auth_storage = postgres or mysql".to_string()),
+        };
+        let Some(rest) = schemes.iter().find_map(|s| template.strip_prefix(s)) else {
+            return Err(format!("{DATABASE_URL_ENV} must start with {}", schemes.join(" or ")));
+        };
+        let before_query = rest.split(['?', '#']).next().unwrap_or("");
+        let database = before_query.split_once('/').map(|(_, d)| d).unwrap_or("");
+        if template.matches(TENANT_PLACEHOLDER).count() != 1
+            || !database.contains(TENANT_PLACEHOLDER)
+            || database.starts_with(TENANT_PLACEHOLDER)
+            || database.contains('/')
+        {
+            return Err(format!(
+                "{DATABASE_URL_ENV} must name one database per tenant, with {TENANT_PLACEHOLDER} once in the database name after a prefix, for example .../commy_{TENANT_PLACEHOLDER}"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -146,6 +200,7 @@ async fn file_format(pool: &sqlx::SqlitePool) -> Result<FileFormat, String> {
 pub struct FrameworkVerifier {
     dir: PathBuf,
     storage: AuthStorageKind,
+    database_url: Option<ConnectionSecret>,
     master: String,
     frameworks: Mutex<HashMap<String, Arc<AuthFramework>>>,
 }
@@ -160,6 +215,7 @@ impl FrameworkVerifier {
         Ok(FrameworkVerifier {
             dir: dir.to_path_buf(),
             storage: AuthStorageKind::default(),
+            database_url: None,
             master: master_secret.to_string(),
             frameworks: Mutex::new(HashMap::new()),
         })
@@ -209,6 +265,40 @@ impl FrameworkVerifier {
         self
     }
 
+    /// Keep the tenant stores in PostgreSQL or MySQL: `template` is a database URL with `{tenant}` in the database name
+    /// (see [`DATABASE_URL_ENV`]). Each tenant's database must already exist; Commy never creates one. TLS is required
+    /// unless the URL says otherwise.
+    pub fn with_database(mut self, storage: AuthStorageKind, template: &str) -> Result<Self, String> {
+        storage.check_url_template(template)?;
+        self.storage = storage;
+        self.database_url = Some(ConnectionSecret::literal(template));
+        Ok(self)
+    }
+
+    /// Open the store of one tenant in its database (`with_database` first). Provisioning code uses this to create users
+    /// and keys in the same place the server reads them. The tables are created if missing; the database is not.
+    pub async fn database_storage(&self, tenant_id: &str) -> Result<Arc<dyn AuthStorage>, String> {
+        crate::tenant_id::TenantId::parse(tenant_id).map_err(|e| format!("tenant id: {e}"))?;
+        let Some(template) = &self.database_url else {
+            return Err(format!("no database URL: set {DATABASE_URL_ENV}"));
+        };
+        let template = template.resolve().map_err(|e| format!("database URL: {e}"))?;
+        let url = ConnectionSecret::literal(template.expose().replace(TENANT_PLACEHOLDER, tenant_id));
+        let connect = |e: persistant_relational::RelError| format!("connect: {e}");
+        let store = |e: persistant_kv::KvError| format!("open the key-value store: {e}");
+        Ok(match self.storage {
+            AuthStorageKind::Postgres => {
+                let db = PgBackend::connect_secret(&url).await.map_err(connect)?;
+                Arc::new(PersistantStorage::new(KvOnRelational::open(db).await.map_err(store)?))
+            }
+            AuthStorageKind::Mysql => {
+                let db = MysqlBackend::connect_secret(&url).await.map_err(connect)?;
+                Arc::new(PersistantStorage::new(KvOnRelational::open(db).await.map_err(store)?))
+            }
+            _ => return Err("auth_storage is not postgres or mysql".to_string()),
+        })
+    }
+
     /// The database file of a tenant.
     pub fn database_path(&self, tenant_id: &str) -> PathBuf {
         self.dir.join(format!("{tenant_id}.sqlite"))
@@ -231,15 +321,23 @@ impl FrameworkVerifier {
     /// The tenant's framework: the one already open, or the one in its database file if that file
     /// exists. **Never creates a file**: an unknown tenant has no framework.
     async fn framework(&self, tenant_id: &str) -> Option<Arc<AuthFramework>> {
-        let mut map = self.frameworks.lock().await;
+        let map = self.frameworks.lock().await;
         if let Some(f) = map.get(tenant_id) {
             return Some(Arc::clone(f));
         }
+        // A file store is opened under the lock, so it is opened once. A database server can be slow or gone, and must not
+        // hold up the logins of other tenants: it is opened outside the lock, and the first one to finish is kept.
+        let held = if self.storage.is_server() {
+            drop(map);
+            None
+        } else {
+            Some(map)
+        };
         if crate::tenant_id::TenantId::parse(tenant_id).is_err() {
             return None;
         }
         let path = self.database_path(tenant_id);
-        if !path.is_file() {
+        if !self.storage.is_server() && !path.is_file() {
             return None;
         }
         // The client is told only "rejected"; the cause goes to the server's log. The tenant id is
@@ -251,12 +349,24 @@ impl FrameworkVerifier {
                 return None;
             }
         };
-        map.insert(tenant_id.to_string(), Arc::clone(&framework));
-        Some(framework)
+        let mut map = match held {
+            Some(map) => map,
+            None => self.frameworks.lock().await,
+        };
+        Some(Arc::clone(map.entry(tenant_id.to_string()).or_insert(framework)))
     }
 
     /// Open the existing database at `path`. The error names the step that failed.
     async fn open(&self, tenant_id: &str, path: &Path) -> Result<AuthFramework, String> {
+        if self.storage.is_server() {
+            let open = async {
+                let storage = self.database_storage(tenant_id).await?;
+                self.start(tenant_id, storage).await
+            };
+            return tokio::time::timeout(DATABASE_OPEN_TIMEOUT, open)
+                .await
+                .map_err(|_| "the database did not answer in time".to_string())?;
+        }
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(false);
@@ -290,7 +400,14 @@ impl FrameworkVerifier {
                         .map_err(|e| format!("open persistant store: {e}"))?,
                 )
             }
+            (AuthStorageKind::Postgres | AuthStorageKind::Mysql, _) => {
+                return Err("a database store has no file".to_string());
+            }
         };
+        self.start(tenant_id, storage).await
+    }
+
+    async fn start(&self, tenant_id: &str, storage: Arc<dyn AuthStorage>) -> Result<AuthFramework, String> {
         let mut framework = AuthFramework::new_with_storage(
             AuthConfig::new().secret(self.tenant_secret(tenant_id)),
             storage,
@@ -870,7 +987,9 @@ mod tests {
         assert_eq!(AuthStorageKind::parse("sqlite").unwrap(), AuthStorageKind::Sqlite);
         assert_eq!(AuthStorageKind::parse("persistant-sqlite").unwrap(), AuthStorageKind::PersistantSqlite);
         assert!(AuthStorageKind::parse("memory").is_err(), "memory would be an empty store nobody can log in to");
-        assert!(AuthStorageKind::parse("postgres").is_err());
+        assert_eq!(AuthStorageKind::parse("postgres").unwrap(), AuthStorageKind::Postgres);
+        assert_eq!(AuthStorageKind::parse("mysql").unwrap(), AuthStorageKind::Mysql);
+        assert!(AuthStorageKind::parse("redis").is_err());
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(FrameworkVerifier::new(dir.path(), MASTER).unwrap().storage, AuthStorageKind::Sqlite);
     }
@@ -941,6 +1060,47 @@ mod tests {
         assert!(!v.database_path("acme").exists(), "a login attempt must never create a store");
     }
 
+    #[test]
+    fn a_database_url_template_names_one_database_per_tenant_and_nothing_else() {
+        let pg = AuthStorageKind::Postgres;
+        for good in [
+            "postgres://u:hunter2@db/commy_{tenant}",
+            "postgresql://db:5432/commy_{tenant}?sslmode=verify-full",
+            "postgres://db/{tenant}".replace("{tenant}", "x_{tenant}").as_str(),
+        ] {
+            assert_eq!(pg.check_url_template(good), Ok(()), "{good}");
+        }
+        assert_eq!(AuthStorageKind::Mysql.check_url_template("mysql://u:hunter2@db/commy_{tenant}"), Ok(()));
+        for bad in [
+            "postgres://u:hunter2@db/commy",
+            "postgres://u:hunter2@db/{tenant}",
+            "postgres://u:hunter2@{tenant}/commy_x",
+            "postgres://u:hunter2@db/commy_x?sslmode={tenant}",
+            "postgres://u:hunter2@db/commy_{tenant}?application_name={tenant}",
+            "postgres://u:hunter2@db/a/commy_{tenant}",
+            "mysql://u:hunter2@db/commy_{tenant}",
+            "u:hunter2@db/commy_{tenant}",
+        ] {
+            let why = pg.check_url_template(bad).expect_err(bad);
+            assert!(!why.contains("hunter2"), "{why}");
+        }
+        assert!(AuthStorageKind::Sqlite.check_url_template("postgres://db/commy_{tenant}").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_database_refuses_the_login_and_never_prints_the_password() {
+        for (kind, scheme) in [(AuthStorageKind::Postgres, "postgres"), (AuthStorageKind::Mysql, "mysql")] {
+            let dir = tempfile::tempdir().unwrap();
+            // nothing listens on port 1
+            let template = format!("{scheme}://commy:hunter2secret@127.0.0.1:1/commy_{{tenant}}");
+            let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_database(kind, &template).unwrap();
+            let why = v.database_storage("acme").await.err().expect("nothing listens there");
+            assert!(!why.contains("hunter2secret"), "{kind:?}: {why}");
+            assert_eq!(check(&v, "acme", key("ak_whatever")).await.err(), Some(VerifyError::Rejected), "{kind:?}");
+            assert!(!v.database_path("acme").exists(), "{kind:?}: no file is made for a database store");
+        }
+    }
+
     /// The fail-closed case: the store opened and worked, then it fails (here: every table is dropped
     /// by another connection). A login must be REJECTED, never passed on what the framework held.
     #[tokio::test]
@@ -951,6 +1111,7 @@ mod tests {
             let (id, k) = match kind {
                 AuthStorageKind::Sqlite => provision_sqlite(&setup).await,
                 AuthStorageKind::PersistantSqlite => provision_persistant(&setup).await,
+                AuthStorageKind::Postgres | AuthStorageKind::Mysql => unreachable!("file stores only; see tests/auth_database.rs"),
             };
             let v = FrameworkVerifier::new(dir.path(), MASTER).unwrap().with_storage(kind);
             assert_eq!(check(&v, "acme", key(&k)).await.unwrap().client_id, id, "{kind:?}: works first");

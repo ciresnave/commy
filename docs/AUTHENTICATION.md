@@ -12,9 +12,9 @@ supplies; the identity is the credential's subject (the `auth-framework` user id
 `FrameworkVerifier` (`src/server/framework_verifier.rs`) runs one `auth-framework` instance **per
 tenant**:
 
-- Each tenant has its own SQLite database, `<COMMY_AUTH_DIR>/<tenant>.sqlite` (default
-  `commy_state/auth/`). A login attempt **never creates** one: a tenant without a database is simply
-  refused.
+- Each tenant has its own database: by default a SQLite file, `<COMMY_AUTH_DIR>/<tenant>.sqlite` (default
+  `commy_state/auth/`), or a PostgreSQL or MySQL database ([below](#postgresql-and-mysql)). A login attempt
+  **never creates** one: a tenant without a database is simply refused.
 - Each tenant has its own JWT secret, derived from the master secret with HKDF-SHA256 (salt
   `commy-auth-framework-v1`, `info` = the tenant id). A token issued for tenant A fails signature
   checks for tenant B.
@@ -51,6 +51,27 @@ COMMY_AUTH_MASTER_SECRET=<at least 32 bytes, the server's own> cargo run --examp
 ```
 
 The arguments are the server's `auth_dir`, the tenant and the first user's name; it prints the API key once. A tenant that only uses client certificates needs the database and no key. `cargo test` builds the example, and the `a_provisioned_sqlite_database_is_found_and_its_keys_and_tokens_work` test is the same flow end to end.
+
+## PostgreSQL and MySQL
+
+`auth_storage = "postgres"` or `"mysql"` keeps each tenant's users and keys in that tenant's own database on a server,
+through PersistAnt's key-value layout (not `auth-framework`'s SQL tables; nothing is converted between the formats).
+
+- `COMMY_AUTH_DB_URL` is a database URL with `{tenant}` once in the database name, after a prefix, for example
+  `postgres://commy:PASSWORD@db.example.com/commy_{tenant}`. It is read from the environment only; a configuration file
+  that holds it is refused. A template without the prefix is refused at start-up, so that a client cannot name a
+  database of the server's own (`postgres`, `mysql`) as its tenant.
+- Create each tenant's database first (`CREATE DATABASE commy_acme`). Commy creates the two tables it needs inside it,
+  never the database, so the database user needs table rights there and no right to create databases.
+- TLS is required unless the URL says otherwise (`?sslmode=disable` for PostgreSQL, `?ssl-mode=disabled` for MySQL).
+  "Required" encrypts but does not check the server's certificate; use `?sslmode=verify-full` or
+  `?ssl-mode=VERIFY_IDENTITY` to check it.
+- A database that does not answer within 10 seconds refuses the login; other tenants' logins do not wait for it.
+  Each tenant that has logged in holds its own connection pool (up to 16 connections), so size the server's
+  connection limit for the number of tenants.
+- Provision users and keys through the same code the server reads with:
+  `FrameworkVerifier::from_env(dir)?.with_database(AuthStorageKind::Postgres, &url)?.database_storage("acme")`, then
+  `AuthFramework::new_with_storage` with `tenant_secret("acme")`, as `tests/auth_database.rs` does.
 
 ## Choosing the accepted methods
 

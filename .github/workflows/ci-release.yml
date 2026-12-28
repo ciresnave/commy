@@ -70,6 +70,47 @@ jobs:
       - name: Run all tests
         run: cargo test --all --locked
 
+  # The postgres and mysql tenant stores (R21 S2) need real servers, which only the Linux runners offer as services.
+  # COMMY_REQUIRE_DB_TESTS makes a missing or unreachable server a failure instead of UNVERIFIED.
+  test-databases:
+    name: Test (PostgreSQL and MySQL tenant stores)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: commytest
+          POSTGRES_DB: commy_acme
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d commy_acme" --health-interval 5s --health-timeout 5s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: commytest
+          MYSQL_DATABASE: commy_acme
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pcommytest" --health-interval 5s --health-timeout 5s --health-retries 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Test the database stores
+        run: cargo test --locked --test auth_database
+        env:
+          COMMY_REQUIRE_DB_TESTS: "1"
+          COMMY_TEST_POSTGRES_URL: postgres://postgres:commytest@127.0.0.1:5432/commy_{tenant}?sslmode=disable
+          COMMY_TEST_MYSQL_URL: mysql://root:commytest@127.0.0.1:3306/commy_{tenant}
+
   deny:
     name: cargo deny (advisories, licences, bans, sources)
     runs-on: ubuntu-latest
