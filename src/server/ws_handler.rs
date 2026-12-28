@@ -6841,3 +6841,98 @@ mod removed_protocol_tests {
         assert!(s.last_heartbeat_ack.is_some());
     }
 }
+
+/// README claim: grants are checked on every request that names a service (by id, name or file id).
+/// One row per request type; `handle_range_frame` is the binary counterpart of `FlushEnd`.
+/// `Rotation{Drained,Filled,Abort}` name a rotation and are bound to a session, so they are not here.
+#[cfg(test)]
+mod permission_census_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    async fn call(server: &Arc<RwLock<Server>>, s: &mut ClientSession, v: Value) -> Value {
+        handle_sdk_message(v, s, Arc::clone(server)).await.unwrap()
+    }
+
+    /// A session of `client` in `t`. Without `admin` it holds only what it is granted.
+    async fn peer(server: &Arc<RwLock<Server>>, t: &str, client: &str, admin: bool) -> ClientSession {
+        let mut s = ClientSession::new();
+        let r = call(server, &mut s, json!({"type":"Authenticate","data":{"tenant_id":t,"request_id":"a","protocol_version":1,"method":"api_key","key":"x"}})).await;
+        assert_eq!(r["data"]["success"], true, "{r}");
+        s.client_id = Some(client.to_string());
+        if !admin {
+            s.permissions = Some(crate::auth::PermissionSet::new());
+        }
+        s
+    }
+
+    /// Every request that names the service `id` / file `fid`, with the grants that do not suffice.
+    fn requests(t: &str, id: &str, fid: u32) -> Vec<(Value, &'static [&'static str])> {
+        const ALL_BUT_ADMIN: &[&str] = &["nobody", "reader", "writer", "resizer"];
+        const NOT_A_READER: &[&str] = &["nobody", "resizer"];
+        const NOT_A_WRITER: &[&str] = &["nobody", "reader", "resizer"];
+        let ranges = json!([{"offset":0,"len":1}]);
+        vec![
+            (json!({"type":"GetService","data":{"request_id":"1","tenant_id":t,"service_name":"svc"}}), NOT_A_READER),
+            (json!({"type":"GetServiceFilePath","data":{"request_id":"2","service_id":id}}), NOT_A_READER),
+            (json!({"type":"Resync","data":{"request_id":"3","file_id":fid}}), NOT_A_READER),
+            (json!({"type":"RangesChanged","data":{"request_id":"4","file_id":fid,"ranges":ranges}}), NOT_A_WRITER),
+            (json!({"type":"FlushEnd","data":{"request_id":"5","file_id":fid}}), NOT_A_WRITER),
+            (json!({"type":"RotateRequest","data":{"request_id":"6","service_id":id,"reason":"RESIZE","new_size":8192}}), &["nobody", "reader", "writer"]),
+            (json!({"type":"RotateRequest","data":{"request_id":"7","service_id":id,"reason":"REVOCATION","revoke_client_id":"reader"}}), ALL_BUT_ADMIN),
+            (json!({"type":"SetLocalMapping","data":{"request_id":"8","service_id":id,"enabled":true}}), ALL_BUT_ADMIN),
+            (json!({"type":"Grant","data":{"request_id":"9","service_id":id,"client_id":"x","permissions":["service:read"]}}), ALL_BUT_ADMIN),
+            (json!({"type":"Revoke","data":{"request_id":"10","service_id":id,"client_id":"reader"}}), ALL_BUT_ADMIN),
+            // Anyone with access to the service may list its own grants; another client's needs admin.
+            (json!({"type":"ListGrants","data":{"request_id":"11","service_id":id,"client_id":"writer"}}), &["nobody", "reader", "resizer"]),
+            (json!({"type":"DeleteService","data":{"request_id":"12","tenant_id":t,"service_name":"svc"}}), ALL_BUT_ADMIN),
+        ]
+    }
+
+    #[tokio::test]
+    async fn every_request_that_names_a_service_checks_the_grant() {
+        let t = crate::server::ws_handler::leak_guard::tracked_tenant("pc");
+        let other = crate::server::ws_handler::leak_guard::tracked_tenant("pc");
+        let server = Arc::new(RwLock::new(Server::with_dev_auth(true)));
+        let mut admin = peer(&server, &t, "admin", true).await;
+        let r = call(&server, &mut admin, json!({"type":"CreateService","data":{"tenant_id":t,"service_name":"svc","size":4096}})).await;
+        let id = r["data"]["service_id"].as_str().unwrap().to_string();
+        let fid = server.read().await.service_registry[&id].file_id;
+        for (client, perm) in [("reader", "service:read"), ("writer", "service:write"), ("resizer", "service:resize")] {
+            let r = call(&server, &mut admin, json!({"type":"Grant","data":{"request_id":"g","service_id":id,"client_id":client,"permissions":[perm]}})).await;
+            assert_eq!(r["type"], "GrantAck", "{r}");
+        }
+        // Full tenant rights, but in the wrong tenant.
+        let mut outsider = peer(&server, &other, "admin", true).await;
+
+        for (request, refused) in requests(&t, &id, fid) {
+            for client in refused {
+                let mut s = peer(&server, &t, client, false).await;
+                let r = call(&server, &mut s, request.clone()).await;
+                assert_eq!(r["data"]["code"], "PERMISSION_DENIED", "{client}: {request} -> {r}");
+            }
+            let r = call(&server, &mut outsider, request.clone()).await;
+            let code = r["data"]["code"].as_str().unwrap_or("");
+            assert!(code == "PERMISSION_DENIED" || code == "NOT_FOUND", "other tenant: {request} -> {r}");
+        }
+        // The binary range frame is a write too.
+        for frame in commy_wire::RangeFrame::split(fid, 0, 0, &[1u8]) {
+            for client in ["nobody", "reader", "resizer"] {
+                let mut s = peer(&server, &t, client, false).await;
+                let r = handle_range_frame(&frame.encode(), &mut s, &server).await.expect("refused");
+                assert_eq!(r["data"]["code"], "PERMISSION_DENIED", "{client} range frame: {r}");
+            }
+            let r = handle_range_frame(&frame.encode(), &mut outsider, &server).await.expect("refused");
+            assert_eq!(r["data"]["code"], "NOT_FOUND", "other tenant range frame: {r}");
+        }
+        assert_eq!(server.read().await.service_registry[&id].file_id, fid, "nothing refused changed the file");
+
+        // Positive control: each request is well formed, so the service's admin is not refused it.
+        for (request, _) in requests(&t, &id, fid) {
+            let r = call(&server, &mut admin, request.clone()).await;
+            assert_ne!(r["data"]["code"], "PERMISSION_DENIED", "admin: {request} -> {r}");
+        }
+        let _ = std::fs::remove_dir_all(format!("tenant_{t}"));
+        let _ = std::fs::remove_dir_all(format!("tenant_{other}"));
+    }
+}

@@ -152,7 +152,7 @@ jobs:
         shell: pwsh
         run: |
           $cargoToml = Get-Content Cargo.toml -Raw
-          if ($cargoToml -match 'version\s*=\s*"([^"]+)"') {
+          if ($cargoToml -match '(?m)^\s*version\s*=\s*"([^"]+)"') {
             $version = $Matches[1]
           } else {
             Write-Error "Could not parse version from Cargo.toml"
