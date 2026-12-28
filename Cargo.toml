@@ -36,13 +36,13 @@ role-system = "2.0.0"
     sha2              = "0.11"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite"] }
     thiserror         = "2.0"
-    tokio             = { version = "1.55.0", features = ["full"] }
+    tokio             = { version = "1.55.1", features = ["full"] }
     tokio-rustls      = "0.26"
     tokio-tungstenite = "0.30"
     uuid              = { version = "1.0", features = ["serde", "v4"] }
     governor          = "0.10.4"
     x509-parser       = "0.18.1"
-configurant = "0.15.0"
+configurant = "0.15.7"
 x509-ocsp = { version = "=0.3.0-rc.1", features = ["std"] }
 x509-cert = "0.3.2"
 httpant-client = "0.11.1"
