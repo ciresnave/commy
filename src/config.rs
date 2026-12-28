@@ -157,6 +157,7 @@ fn schema() -> &'static configurant::Schema {
 const FORBIDDEN: &[(&str, &str)] = &[
     ("auth_master_secret", "secrets belong in the environment (COMMY_AUTH_MASTER_SECRET), never in a file that gets copied and committed"),
     ("database_url", "it can carry a password; set DATABASE_URL in the environment"),
+    ("auth_db_url", "it can carry a password; set COMMY_AUTH_DB_URL in the environment"),
     ("allow_dev_auth", "development authentication accepts any credential and must be switched on deliberately, in the environment, every time"),
 ];
 
@@ -331,7 +332,7 @@ mod tests {
 
     #[test]
     fn secrets_and_the_dev_auth_switch_are_refused_in_a_file() {
-        for k in ["auth_master_secret", "database_url", "allow_dev_auth"] {
+        for k in ["auth_master_secret", "database_url", "auth_db_url", "allow_dev_auth"] {
             let r = Settings::parse(&format!("{k} = \"x\"\n"));
             assert!(matches!(r, Err(ConfigError::Forbidden(ref key, _)) if key == k), "{k}: {r:?}");
         }

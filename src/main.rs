@@ -168,9 +168,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         match commy::server::framework_verifier::FrameworkVerifier::from_env(&auth_dir) {
             Ok(v) => {
-                let v = v.with_storage(auth_storage);
+                let v = if auth_storage.is_server() {
+                    let name = commy::server::framework_verifier::DATABASE_URL_ENV;
+                    let url = std::env::var(name).unwrap_or_default();
+                    v.with_database(auth_storage, &url).unwrap_or_else(|e| {
+                        eprintln!("[Commy] cannot start: {e}");
+                        std::process::exit(1);
+                    })
+                } else {
+                    v.with_storage(auth_storage)
+                };
                 println!("[Commy] Authentication store format: {}", set("auth_storage"));
-                println!("[Commy] Authentication: auth-framework, tenant databases in {}", auth_dir.display());
+                if auth_storage.is_server() {
+                    println!("[Commy] Authentication: auth-framework, one database per tenant");
+                } else {
+                    println!("[Commy] Authentication: auth-framework, tenant databases in {}", auth_dir.display());
+                }
                 println!("[Commy] Accepted credential methods: {}", auth_methods.join(", "));
                 server_value = server_value.with_verifier(Arc::new(
                     commy::server::verify::MethodFilter::new(v, auth_methods.clone()),

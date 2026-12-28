@@ -642,7 +642,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "commy"
-version = "0.39.2"
+version = "0.40.0"
 dependencies = [
  "auth-framework",
  "commy-wire",
@@ -654,6 +654,9 @@ dependencies = [
  "jiff",
  "memmap2",
  "persistant",
+ "persistant-kv",
+ "persistant-relational",
+ "persistant-sqlx",
  "rcgen",
  "role-system",
  "rustls",
@@ -703,9 +706,9 @@ dependencies = [
 
 [[package]]
 name = "configurant"
-version = "0.15.0"
+version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fca107acfcf8e1d5b18a62c3ff58379074e0e0c9f9af7bf2e4bb29d1f2d3da6"
+checksum = "42f710891172f7170791e589ef313d35aab620287964ae0c6a2a88e5181e92f5"
 dependencies = [
  "clap",
  "redactant",
@@ -1569,24 +1572,26 @@ checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
 
 [[package]]
 name = "httpant-client"
-version = "0.10.10"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ea72fe040fd89ae1a1aec9be5c24c1eca0edce444379ab5e85115be46900c81"
+checksum = "374b2d187fb4e22001d9f7593cc86d1423c7435de169830ea4a7a1a3d6fddefd"
 dependencies = [
  "bytes",
  "http-body",
  "httpant-core",
  "hyper",
  "hyper-util",
+ "serde",
+ "serde_json",
  "tokio",
  "tower",
 ]
 
 [[package]]
 name = "httpant-core"
-version = "0.10.10"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef1688e382d0e674758b494c20be9264c9d99b16fa633798730b62e36e78ec34"
+checksum = "faf97728797c653629b98d6e3d8fe2aa2f3d3d50ccd46e443a389094a4b1c20c"
 dependencies = [
  "bytes",
  "http",
@@ -2959,9 +2964,9 @@ dependencies = [
 
 [[package]]
 name = "redactant"
-version = "0.1.21"
+version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e66e9305440f1ae735527f69a44b9a1da831987cf84b52f50be1a1b5502feb95"
+checksum = "c70a322185d62b4c3f63c89cb7fe5035cc9002cf6fcf5e8f89b2a3b90dd2a82f"
 dependencies = [
  "hmac 0.13.0",
  "sha2 0.11.3",
@@ -4039,9 +4044,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",

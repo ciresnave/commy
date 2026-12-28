@@ -5,17 +5,17 @@ One release number for Commy and every SDK, so a developer knows which versions 
 portfolio PM allocates the number. `commy-wire` takes the same number as the Commy release it
 belongs to, because it is Commy's contract.
 
-State below is as read on 2026-10-20 at Commy `main` 0.18.2, except where a line says otherwise; the Commy server row and the known-gaps list were corrected on 2026-11-16 at 0.27.12. The SDK and dirty-ranges rows are those lanes' to correct, and the 2026-10-23 gate status below is not re-read.
+Versions and gate status below were read on 2026-12-28; the known-gaps list was last corrected on 2026-11-16.
 
 ## What is in place
 
 | Piece | Version read | Where |
 |-------|--------------|-------|
-| Commy server | 0.27.12 on `main` as read 2026-11-16 (crates.io had 0.27.7 per the lane HANDOFF of 2026-10-28; not re-read; the PM publishes) | this repo |
-| `commy-wire` | 0.4.0 published; 0.5.0 (drops `RotationCommit.generation`) is what this release speaks, published by the PM first | crates.io |
-| `dirty-ranges` | 0.1.2 published | crates.io |
-| `role-system` | 1.3.0 (used for grants) | crates.io |
-| `commy-sdk-rust` | 0.13.0 on `main` against `commy-wire` 0.4.0 and `dirty-ranges =0.1.2`, both from crates.io; crates.io shows 0.1.0 (SDK lane, 2026-10-20) | SDK repo |
+| Commy server | 0.39.2 on `main` (517b8b6); crates.io shows 0.35.5 (the PM publishes) | this repo |
+| `commy-wire` | 0.6.0 published, README says "layout unfrozen" | crates.io |
+| `dirty-ranges` | 0.1.41 published | crates.io |
+| `role-system` | used for grants; version in `Cargo.toml` | crates.io |
+| `commy-sdk-rust` | 0.23.13 on `main` (8fddb6c) against `commy-wire` 0.6 and `dirty-ranges =0.1.41`; crates.io shows 0.23.6 | SDK repo |
 
 Server rows of the plan (C1 to C6, C8 to C10) are merged, with R3's administration message (`SetLocalMapping`), R4 authentication, R5 durable state and R6 the durable audit log.
 
@@ -38,17 +38,17 @@ Server rows of the plan (C1 to C6, C8 to C10) are merged, with R3's administrati
    as TESTED or UNVERIFIED, and trapping is the default only where TESTED. Commy itself carries bytes and
    does not depend on this, but the release notes must say it.
 
-## Gate status (read 2026-10-23)
+## Gate status (read 2026-12-28)
 
-Refs: Commy `main` 956bb5e, `commy-sdk-rust` `main` 8838377, `dirty-ranges` `main` 303ed42, `commy-wire` 0.5.0 from crates.io. Read from the repos and crates.io, not run again by the Commy lane except where it says so.
+Refs: Commy `main` 517b8b6, `commy-sdk-rust` `main` 8fddb6c, `dirty-ranges` `main` b816a24, `commy-wire` 0.6.0 from crates.io. Read from the repos, CI and crates.io, not run again by the Commy lane.
 
-1. **Met, as name presence only.** All 30 `ControlMessage` variants of `commy-wire` 0.5.0 appear in Commy's `src` and in the SDK's `src` (a `git grep` of each variant name, both repos). That shows nobody ships a message the other side lacks; it does not show each one is exercised, which gate 3 does by behaviour.
-2. **Met for the Rust SDK.** `tests/wire_vectors.rs` is in its tree and its `test (ubuntu, windows, macos)` jobs passed at 8838377 (CI run of 2026-10-21). No second SDK exists yet.
-3. **Met.** The SDK's `e2e (real commy server)` job builds the real `commy` binary at commit bcbf961 (0.19.0) and passed at 8838377. `tests/e2e.rs` covers the remote mirror, local mapping, a resize filled remotely and one filled locally, the straggler, an abort, grants and revoke, and a restart.
+1. **Met, as name presence only.** All 42 `ControlMessage` variants of `commy-wire` 0.6.0 appear in Commy's `src` and in the SDK's `src` (a `git grep` of each variant name, both repos). That shows nobody ships a message the other side lacks; it does not show each one is exercised, which gate 3 does by behaviour, and gate 3 was not checked message by message.
+2. **Met for the Rust SDK.** `tests/wire_vectors.rs` is in its tree and the `test` jobs that had finished at 8fddb6c passed (`test (macos-latest)` was still queued when read). No second SDK exists yet.
+3. **Met against Commy 0.35.0, not against current `main`.** The SDK's `e2e (real commy server)` job passed at 8fddb6c, but it builds `commy` at 38203f0 (0.35.0). `tests/e2e.rs` covers the remote mirror, local mapping, a resize filled remotely and one filled locally, the straggler, an abort, grants and revoke, and a restart. Moving the SDK's pin to the release commit is part of step 4.
 4. **Closed**, board 235 (above).
-5. **Met.** The `dirty-ranges` README at 303ed42 lists every OS and architecture as TESTED or UNVERIFIED, with trapping default only where TESTED. Its UNVERIFIED rows (Linux aarch64 musl, 64 KiB pages, 32-bit) and the macOS blocked-signal case must go in the release notes, as step 5 says.
+5. **Met.** The `dirty-ranges` README at b816a24 labels each platform. For the release notes, as step 5 says: other 32-bit targets (32-bit ARM, a 32-bit kernel) are UNVERIFIED; Linux with 64 KiB pages is tested under emulation only; the macOS blocked-signal write is NOT TESTED; JVM and Go signal-handler coexistence is UNVERIFIED.
 
-What is left is step 2 of the sequence: `commy-wire` still says "layout unfrozen" in its 0.5.0 README, and Commy's README says "not frozen until the first coordinated release". Marking it frozen is the owner's decision.
+What is left is step 2 of the sequence: `commy-wire` 0.6.0 still says "layout unfrozen", and Commy's README says "not frozen until the first coordinated release". Marking it frozen is the owner's decision.
 
 ## Sequence
 

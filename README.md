@@ -96,7 +96,8 @@ if session.poll_shared_updates(Duration::from_secs(1)).await? {
 
 Two settings choose how state is stored, both opt-in and both keeping today's behaviour by default:
 `state_storage` (`COMMY_STATE_STORAGE`) is `fs` or `fs-durable` for the server's own state under `state_dir`, and `auth_storage`
-(`COMMY_AUTH_STORAGE`) is `sqlite` or `persistant-sqlite` for the per-tenant authentication databases. The two layouts of each are not
+(`COMMY_AUTH_STORAGE`) is `sqlite`, `persistant-sqlite`, `postgres` or `mysql` for the per-tenant authentication databases
+(the last two need `COMMY_AUTH_DB_URL`, see [authentication](docs/AUTHENTICATION.md#postgresql-and-mysql)). The two layouts of each are not
 interchangeable and a directory written with one is refused by the other, naming the setting. A running server holds a lock
 (`commy.lock`) in its `state_dir` so a second server on the same directory is refused; it covers one machine and a local directory only.
 

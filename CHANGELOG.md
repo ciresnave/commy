@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.40.0 - 2026-12-28 (allocated by pm-assist; BREAKING: pre-1.0 minor bump)
+
+- **BREAKING:** the public enum `commy::server::framework_verifier::AuthStorageKind` gains `Postgres` and `Mysql`; a `match` over it needs the new arms.
+- `auth_storage` = `postgres` or `mysql`: one database per tenant, URL template in `COMMY_AUTH_DB_URL`. New direct dependencies: `persistant-kv`, `persistant-relational`, `persistant-sqlx`. New CI job `Test (PostgreSQL and MySQL tenant stores)`.
+- Dependencies: `httpant-client` 0.11.1 (with OCSP tests for names that resolve to private addresses), `tokio` 1.55.1, `configurant` 0.15.7, `redactant` 0.1.25.
+- Roadmap rows R1, R21, R43, R44 and the release-plan gate status re-read.
+
 ## 0.39.2 - 2026-12-27 (allocated by pm-assist; docs, tests, lint and dependencies, not breaking)
 
 - Docs: README additions (where the master secret, TLS files and a tenant's keys come from, words used, the tested SDK and server pair, what overlapping writes do) and `docs/CLAIMS.md`, which lists each README claim with its test or marks it UNTESTED.
