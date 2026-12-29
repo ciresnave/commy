@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.40.1 - 2026-12-29 (allocated by pm-assist; a test and a CI fix, not breaking)
+
+- Permission census test over every request that names a service; the release workflow reads the crate version, not rust-version, from the tag check.
+
 ## 0.40.0 - 2026-12-28 (allocated by pm-assist; BREAKING: pre-1.0 minor bump)
 
 - **BREAKING:** the public enum `commy::server::framework_verifier::AuthStorageKind` gains `Postgres` and `Mysql`; a `match` over it needs the new arms.
