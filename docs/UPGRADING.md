@@ -1,13 +1,13 @@
 # Upgrading Commy (for the operator)
 
-**Describes Commy 0.4.1 to 0.36.0 (`main` at 78a427e, 2026-12-20). crates.io has 0.35.5 as its newest release (tag `v0.35.5`); 0.36.0 is on `main` until the daily publish.** Rows below 0.27 are new and less tested than the rest: see "Older releases".
+**Describes Commy 0.4.1 to 0.40.0 (read 2026-12-28). crates.io has 0.40.0 as its newest release (tag `v0.40.0`).** Rows below 0.27 are new and less tested than the rest: see "Older releases".
 
-Built from `CHANGELOG.md` (0.4.1 to 0.36.0) and `commy.schema.toml`, not from memory. Where a release's entry does not
+Built from `CHANGELOG.md` (0.4.1 to 0.40.0) and `commy.schema.toml`, not from memory. Where a release's entry does not
 say what an operator must do, this page says "not classified" and does not guess. "Library callers" (code that depends on the `commy`
 crate) are mentioned only where it changes what a server operator sees; their breaking changes are in the CHANGELOG.
 
-**Versions in use.** crates.io (read 2026-12-20): the newest published `commy` is 0.35.5 (tag `v0.35.5`). Published releases are 0.4.1, 0.19.0, 0.19.5,
-0.19.8, 0.21.0, 0.27.3, 0.27.7, 0.28.0, 0.29.0, 0.31.0, 0.34.0, 0.35.0, 0.35.5. Releases after 0.35.5 exist on `main` only until the daily publish.
+**Versions in use.** crates.io (read 2026-12-28): the newest published `commy` is 0.40.0 (tag `v0.40.0`). Published releases are 0.4.1, 0.19.0, 0.19.5,
+0.19.8, 0.21.0, 0.27.3, 0.27.7, 0.28.0, 0.29.0, 0.31.0, 0.34.0, 0.35.0, 0.35.5, 0.40.0. Versions 0.36.0 to 0.39.2 are not on crates.io; 0.40.0 carries their changes, so read their rows.
 **From 0.27.0 up the rows are classified from the CHANGELOG and the schema; below that see "Older releases"**, where a change the CHANGELOG does
 not describe for an operator is marked **not classified**. Whatever you run, take a backup first (below).
 
@@ -27,8 +27,8 @@ the first error line (it names the key), a login per credential method you use, 
 failed to open" (0.33.0). No version flag or health command is documented in this repository: read the version from the startup log or
 `Cargo.toml` of the build you installed (**not checked**: whether the startup log prints it).
 
-**Getting a release.** Take the newest published one from crates.io (0.35.5 on 2026-12-20); anything newer exists on `main` only until the daily publish.
-Build from `main` (needs Rust 1.95) for that. No prebuilt binary is documented here.
+**Getting a release.** Take the newest published one from crates.io (0.40.0 on 2026-12-28).
+Building from source needs Rust 1.95. No prebuilt binary is documented here.
 
 **Going back.** Stop the server, restore the copies from step 1, start the older version. A rollback without the copies is **not tested**.
 
@@ -73,7 +73,11 @@ Build from `main` (needs Rust 1.95) for that. No prebuilt binary is documented h
 | 0.34.6 | 0.34.9 | nothing | New setting `state_storage` (`COMMY_STATE_STORAGE`): `fs` (default; the layout every earlier version wrote, so an existing `state_dir` opens unchanged) or `fs-durable` (PersistAnt's registry file backend; writes are flushed to stable storage before they are acknowledged). **The layouts are not interchangeable:** a `state_dir` written with one is refused, naming the setting, when started with the other; nothing is converted on open. `fs-durable` was verified by PersistAnt on ext4 and NTFS only; macOS, ReFS and network shares are **not checked**. Dependency: `persistant` 0.30.21. |
 | 0.34.9 | 0.35.0 (the first release with `commy migrate-state`; published 2026-12-19) | nothing | A running server now holds a lock file (`commy.lock`) in its `state_dir`; a second server on the same directory is refused with `is in use by another Commy server`. **What you see:** the second server stops at start with `<dir> is in use by another Commy server (it holds <dir>/commy.lock); stop that server first, or use a different state_dir`. **What to do:** stop the first server, or give the second its own `state_dir`. **A crash does not wedge the directory:** the lock is an operating-system file lock on `commy.lock`, which the system releases when the process ends however it ends; the file itself stays behind and is harmless (a test kills a lock-holding process and starts again on the same directory). **What it covers:** servers on the same machine using the same local directory. It is not checked across two hosts or on a network share, where file locks may not be honoured: never point two servers at one shared `state_dir`. A pre-existing server of an older version does not take the lock, so do not rely on the refusal across versions. New command `commy migrate-state` (see "Moving the state to fs-durable"). |
 | 0.35.0 | 0.35.5 (published) | nothing | 0.35.1: dependency refresh and an example; 0.35.2: a test seam; 0.35.3 to 0.35.5: tests and docs. No behaviour change. 0.34.7 and 0.34.8 (internal seam, docs, a parked CI workflow) change nothing for an operator either. |
-| 0.35.5 | 0.36.0 | check `expires_at` values | A permission whose `expires_at` is not a readable RFC 3339 timestamp (for example `2030-01-01T00:00:00Z`) is treated as expired and grants nothing; unset means no expiry. Write every `expires_at` as an RFC 3339 timestamp. No setting changed. 0.36.0 is on `main` only until the daily publish. |
+| 0.35.5 | 0.36.0 | check `expires_at` values | A permission whose `expires_at` is not a readable RFC 3339 timestamp (for example `2030-01-01T00:00:00Z`) is treated as expired and grants nothing; unset means no expiry. Write every `expires_at` as an RFC 3339 timestamp. No setting changed. 0.36.0 is not on crates.io; 0.40.0 includes it. |
+| 0.36.0 | 0.37.0 | nothing | New optional `tls_client_crl_reload_secs` (default 0, off): the CRL file is re-read on that timer, and a changed, valid one applies to new connections without a restart; a file that cannot be used leaves the list in force and is audited. It needs `tls_client_crl_path`, or the start stops. |
+| 0.37.0 | 0.38.0 | nothing, unless you want OCSP | OCSP for client certificates, off by default. `tls_client_ocsp = "on"` needs `tls_client_auth`, `tls_client_ca_path` and `tls_client_ocsp_hosts`, or the start stops. By default an `mtls` login is refused when the certificate's status cannot be established (`tls_client_ocsp_failure`), so check the server can reach your responder; one on a private or loopback address also needs `tls_client_ocsp_allow_private`. See `docs/AUTHENTICATION.md`. |
+| 0.38.0 | 0.39.2 | nothing | 0.39.0: tests and docs. 0.39.1: a cached OCSP answer now expires no later than the answer's own acceptance window. 0.39.2: docs, tests, lint and dependencies. |
+| 0.39.2 | 0.40.0 | nothing; library callers: **Breaking** | `auth_storage` also accepts `postgres` and `mysql` (one database per tenant, URL template in `COMMY_AUTH_DB_URL`, environment only). The default stays `sqlite`, and nothing is converted: switching means provisioning users and keys again in the new store (`docs/AUTHENTICATION.md`). Library callers: `AuthStorageKind` gains `Postgres` and `Mysql`. |
 
 ## Older releases (0.4.1 to 0.26.x)
 
